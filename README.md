@@ -1,15 +1,8 @@
 # ASC Player
 
-Player web para listas IPTV (M3U/M3U8). Site estático: sem build, sem servidor, sem dependências instaladas.
+Player web para listas IPTV: TV ao vivo, filmes e séries. Site estático, sem build.
 
-## Publicar (GitHub Pages)
-Settings → Pages → Deploy from a branch → `main` / `(root)`.
-
-## Uso
-Clique em **Carregar lista** e informe uma URL, um arquivo `.m3u/.m3u8` ou cole o conteúdo. Busca, categorias e favoritos ficam salvos só no seu navegador.
-
-## Limitações
-- Canais `http://` não tocam em site `https://` (bloqueio do navegador).
-- Alguns provedores bloqueiam acesso direto por CORS; use arquivo ou conteúdo colado.
-- hls.js e mpegts.js são carregados do jsDelivr (versões fixas) ao tocar o primeiro canal.
-- O app não fornece canais; use apenas listas que você tem direito de acessar.
+- Entrada por **Conta IPTV** (servidor, usuário e senha no formato Xtream) ou **Lista M3U** (endereço ou arquivo).
+- Os dados ficam salvos só no navegador; "Sair" apaga.
+- Limitações: servidores `http://` não funcionam em site `https://`; alguns provedores bloqueiam acesso pelo navegador (CORS); hls.js e mpegts.js vêm do jsDelivr.
+- O app não fornece canais.

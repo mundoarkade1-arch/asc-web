@@ -2,132 +2,158 @@ import { parseM3U } from './m3u.js';
 import { idbGet, idbSet } from './storage.js';
 import * as player from './player.js';
 
-const PAGE = 100;
-const $ = (id) => document.getElementById(id);
-const S = { all: [], favs: new Set(), q: '', group: '', tab: 'all', shown: PAGE, cur: null, tok: 0 };
-const video = $('video'), ov = $('overlay'), list = $('list');
-
-const say = (t, err = false) => { ov.hidden = !t; ov.textContent = t; ov.classList.toggle('err', err); };
-const explain = (e) => e?.message === 'mixed'
-  ? 'Este canal usa http:// e o site está em https://, então o navegador bloqueia. Escolha um canal https.'
-  : 'Não foi possível reproduzir este canal. Ele pode estar offline, bloqueado por CORS pelo provedor ou em formato que o navegador não suporta.';
-
-const view = () => {
-  const q = S.q.toLowerCase();
-  return S.all.filter((c) => (S.tab === 'all' || S.favs.has(c.url)) && (!S.group || c.group === S.group) && (!q || c.name.toLowerCase().includes(q)));
+const $ = (s) => document.querySelector(s);
+const h = (t, a = {}, ...k) => {
+  const e = document.createElement(t);
+  for (const [n, v] of Object.entries(a)) n === 'class' ? (e.className = v) : n.startsWith('on') ? e.addEventListener(n.slice(2), v) : e.setAttribute(n, v);
+  e.append(...k); return e;
 };
+const KIND = { live: 'TV ao vivo', movie: 'Filmes', series: 'Séries' };
+const ST = { items: { live: [], movie: [], series: [] }, tab: 'home', sess: null, api: null };
+const isImg = (u) => /^https?:\/\//i.test(u || '');
+const kindOf = (c) => /\/movie\/|\.(mp4|mkv|avi)(\?|$)/i.test(c.url) || /filme|movie|vod|cinema/i.test(c.group) ? 'movie'
+  : /\/series\/|s[eé]rie|novela/i.test(c.group + c.url) ? 'series' : 'live';
 
-function render() {
-  const v = view(), f = document.createDocumentFragment();
-  if (!v.length) {
-    const li = document.createElement('li');
-    li.className = 'empty';
-    li.textContent = S.all.length ? 'Nenhum canal encontrado.' : 'Nenhuma lista carregada. Use “Carregar lista”.';
-    f.append(li);
-  }
-  for (const c of v.slice(0, S.shown)) {
-    const li = document.createElement('li'), b = document.createElement('button');
-    b.className = 'item'; b.type = 'button'; b.dataset.id = c.id;
-    if (S.cur === c) b.setAttribute('aria-current', 'true');
-    if (/^https?:\/\//i.test(c.logo)) {
-      const i = new Image();
-      i.className = 'logo'; i.alt = ''; i.loading = 'lazy'; i.referrerPolicy = 'no-referrer';
-      i.onerror = () => i.remove(); i.src = c.logo; b.append(i);
-    }
-    const m = document.createElement('span'), n = document.createElement('b'), g = document.createElement('small');
-    m.className = 'meta';
-    n.textContent = (S.favs.has(c.url) ? '★ ' : '') + c.name;
-    g.textContent = c.group;
-    m.append(n, g); b.append(m); li.append(b); f.append(li);
-  }
-  list.replaceChildren(f);
-  $('more').hidden = v.length <= S.shown;
+/* ---------- acesso à lista ---------- */
+const netErr = () => new Error('Não foi possível conectar. Confira o endereço. Servidores http:// são bloqueados neste site (https) e alguns provedores impedem o acesso pelo navegador (CORS). Tente o arquivo M3U.');
+
+async function loadXtream({ base, u, p }) {
+  const q = (a) => fetch(`${base}/player_api.php?username=${encodeURIComponent(u)}&password=${encodeURIComponent(p)}${a ? '&action=' + a : ''}`, { referrerPolicy: 'no-referrer' })
+    .then((r) => { if (!r.ok) throw 0; return r.json(); }).catch(() => { throw netErr(); });
+  const info = await q('');
+  if (info?.user_info?.auth != 1) throw new Error('Usuário ou senha incorretos, ou conta inativa.');
+  const [L, M, S] = await Promise.all([q('get_live_streams'), q('get_vod_streams'), q('get_series')]);
+  const eu = encodeURIComponent(u), ep = encodeURIComponent(p), arr = (x) => (Array.isArray(x) ? x : []);
+  ST.api = { base, u, p, q };
+  return {
+    live: arr(L).map((x) => ({ kind: 'live', name: String(x.name), logo: x.stream_icon, url: `${base}/live/${eu}/${ep}/${x.stream_id}.m3u8` })),
+    movie: arr(M).map((x) => ({ kind: 'movie', name: String(x.name), logo: x.stream_icon, url: `${base}/movie/${eu}/${ep}/${x.stream_id}.${x.container_extension || 'mp4'}` })),
+    series: arr(S).map((x) => ({ kind: 'series', name: String(x.name), logo: x.cover, sid: x.series_id })),
+  };
+}
+function loadM3U(text) {
+  const out = { live: [], movie: [], series: [] };
+  for (const c of parseM3U(text)) { c.kind = kindOf(c); out[c.kind].push(c); }
+  return out;
+}
+async function start(sess) {
+  ST.sess = sess;
+  $('#auth').hidden = true; $('#app').hidden = false; skeleton();
+  const items = sess.mode === 'x' ? await loadXtream(sess) : loadM3U(sess.text);
+  if (!items.live.length + items.movie.length + items.series.length) throw new Error('Nenhum canal encontrado nesta lista.');
+  ST.items = items; go('home');
 }
 
-function syncFav() {
-  const b = $('btnFav'), on = !!S.cur && S.favs.has(S.cur.url);
-  b.disabled = !S.cur; b.setAttribute('aria-pressed', on); b.textContent = on ? '★ Favorito' : '☆ Favoritar';
-}
-
-async function select(c) {
-  const t = ++S.tok;
-  S.cur = c;
-  list.querySelector('[aria-current]')?.removeAttribute('aria-current');
-  list.querySelector(`[data-id="${c.id}"]`)?.setAttribute('aria-current', 'true');
-  $('nowTitle').textContent = c.name; $('nowGroup').textContent = c.group;
-  syncFav(); say('Carregando…');
-  try { await player.play(video, c.url, (e) => { if (t === S.tok) say(explain(e), true); }); }
-  catch (e) { if (t === S.tok) say(explain(e), true); }
-}
-
-function apply(text) {
-  const ch = parseM3U(text);
-  if (!ch.length) throw new Error('Nenhum canal encontrado. Confirme que é uma lista M3U/M3U8 válida.');
-  const m = new Map();
-  for (const c of ch) m.set(c.group, (m.get(c.group) || 0) + 1);
-  $('group').replaceChildren(
-    new Option(`Todas as categorias (${ch.length})`, ''),
-    ...[...m].sort((a, b) => a[0].localeCompare(b[0])).map(([g, n]) => new Option(`${g} (${n})`, g)),
-  );
-  Object.assign(S, { all: ch, group: '', shown: PAGE, cur: null });
-  render(); syncFav();
-}
-
-list.addEventListener('click', (e) => {
-  const b = e.target.closest('button[data-id]');
-  if (b) select(S.all[+b.dataset.id]);
-});
-$('more').onclick = () => { S.shown += PAGE; render(); };
-$('group').onchange = (e) => { S.group = e.target.value; S.shown = PAGE; render(); };
-let timer;
-$('search').oninput = (e) => { clearTimeout(timer); timer = setTimeout(() => { S.q = e.target.value.trim(); S.shown = PAGE; render(); }, 150); };
-document.querySelectorAll('.tab').forEach((t) => t.addEventListener('click', () => {
-  S.tab = t.dataset.tab; S.shown = PAGE;
-  document.querySelectorAll('.tab').forEach((x) => x.setAttribute('aria-selected', x === t));
-  render();
-}));
-$('btnFav').onclick = () => {
-  const u = S.cur?.url; if (!u) return;
-  S.favs.has(u) ? S.favs.delete(u) : S.favs.add(u);
-  idbSet('favs', [...S.favs]); syncFav();
-  const y = list.scrollTop; render(); list.scrollTop = y;
+/* ---------- interface ---------- */
+const art = (c) => {
+  const d = h('div', { class: 'art' }, h('span', {}, c.name.slice(0, 2).toUpperCase()));
+  if (isImg(c.logo)) { const i = new Image(); i.alt = ''; i.loading = 'lazy'; i.referrerPolicy = 'no-referrer'; i.onerror = () => i.remove(); i.src = c.logo; d.append(i); }
+  return d;
 };
+const card = (c) => h('button', { class: 'cardb ' + c.kind, type: 'button', onclick: () => open(c) }, art(c), h('b', {}, c.name));
+const row = (k) => {
+  const a = ST.items[k]; if (!a.length) return '';
+  return h('section', {}, h('div', { class: 'rowh' }, h('h2', {}, KIND[k]), h('button', { class: 'link', type: 'button', onclick: () => go(k) }, 'Ver tudo')),
+    h('div', { class: 'rail' }, ...a.slice(0, 24).map(card)));
+};
+function hero() {
+  const f = [...ST.items.movie, ...ST.items.series, ...ST.items.live].filter((c) => isImg(c.logo)).slice(0, 6);
+  if (!f.length) return '';
+  const rail = h('div', { class: 'slides', tabindex: '0', 'aria-label': 'Indicações' }, ...f.map((c) => {
+    const bg = h('div', { class: 'bg' }); bg.style.backgroundImage = `url(${JSON.stringify(c.logo)})`;
+    return h('article', { class: 'slide' }, bg, h('div', { class: 'info glass' }, h('span', { class: 'kind' }, KIND[c.kind]), h('h2', {}, c.name),
+      h('button', { class: 'btn', type: 'button', onclick: () => open(c) }, c.sid ? 'Ver episódios' : 'Assistir')));
+  }));
+  const n = h('span', {}, `1 de ${f.length}`);
+  const mv = (d) => () => rail.scrollBy({ left: d * rail.clientWidth, behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' });
+  rail.addEventListener('scroll', () => { n.textContent = `${Math.round(rail.scrollLeft / rail.clientWidth) + 1} de ${f.length}`; });
+  return h('section', { class: 'hero' }, rail, h('div', { class: 'hc glass' }, n,
+    h('button', { type: 'button', 'aria-label': 'Anterior', onclick: mv(-1) }, '‹'), h('button', { type: 'button', 'aria-label': 'Próxima', onclick: mv(1) }, '›')));
+}
+function skeleton() { $('#main').replaceChildren(h('div', { class: 'rail', role: 'status', 'aria-label': 'Carregando sua lista' }, ...Array.from({ length: 8 }, () => h('div', { class: 'skel' })))); }
+
+function go(tab) {
+  ST.tab = tab;
+  document.querySelectorAll('#nav [data-tab]').forEach((b) => b.setAttribute('aria-current', b.dataset.tab === tab));
+  const m = $('#main');
+  if (tab === 'home') return m.replaceChildren(hero(), row('live'), row('movie'), row('series'));
+  const all = ST.items[tab]; let q = '', n = 60;
+  const grid = h('div', { class: 'grid ' + tab }), more = h('button', { class: 'btn ghost', type: 'button', hidden: '', onclick: () => { n += 60; fill(); } }, 'Mostrar mais');
+  const fill = () => {
+    const v = all.filter((c) => !q || c.name.toLowerCase().includes(q));
+    grid.replaceChildren(...(v.length ? v.slice(0, n).map(card) : [h('p', { class: 'empty' }, all.length ? 'Nada encontrado para essa busca.' : `Sua lista não tem itens em ${KIND[tab]}.`)]));
+    more.hidden = v.length <= n;
+  };
+  let t; const s = h('input', { type: 'search', placeholder: `Buscar em ${KIND[tab]}`, 'aria-label': `Buscar em ${KIND[tab]}`, oninput: (e) => { clearTimeout(t); t = setTimeout(() => { q = e.target.value.trim().toLowerCase(); n = 60; fill(); }, 150); } });
+  m.replaceChildren(h('h1', {}, KIND[tab]), h('div', { class: 'tools' }, s), grid, more); fill();
+}
+
+/* ---------- reprodução ---------- */
+const pl = $('#pl'), ov = $('#ov'), video = $('#video');
+const say = (t, e = false) => { ov.textContent = t; ov.classList.toggle('e', e); };
+const why = (e) => e?.message === 'mixed' ? 'Este canal usa http:// e o site está em https://, então o navegador bloqueia.' : 'Não foi possível reproduzir. O canal pode estar offline, bloqueado por CORS ou em formato não suportado pelo navegador.';
+function play(title, url) {
+  $('#plt').textContent = title; say('Carregando…'); pl.showModal();
+  player.play(video, url, (e) => say(why(e), true)).catch((e) => say(why(e), true));
+}
 video.addEventListener('playing', () => say(''));
-video.addEventListener('waiting', () => S.cur && say('Carregando…'));
-video.addEventListener('error', () => S.cur && say(explain(), true));
-
-$('btnLoad').onclick = () => { $('msg').textContent = ''; $('dlg').showModal(); };
-$('btnClear').onclick = async () => {
-  if (!confirm('Apagar a lista e os favoritos salvos neste navegador?')) return;
-  await Promise.all([idbSet('playlist', null), idbSet('favs', null)]);
-  location.reload();
-};
-$('ok').addEventListener('click', async (e) => {
-  e.preventDefault();
-  const msg = $('msg'); msg.textContent = '';
+video.addEventListener('waiting', () => say('Carregando…'));
+pl.addEventListener('close', () => player.stop(video));
+$('#plx').onclick = () => pl.close();
+async function open(c) {
+  if (!c.sid) return play(c.name, c.url);
+  const d = $('#ep'), box = $('#epl'); $('#ept').textContent = c.name; box.replaceChildren(h('p', { role: 'status' }, 'Carregando episódios…')); d.showModal();
   try {
-    let text = $('paste').value.trim();
-    const f = $('file').files[0], u = $('url').value.trim();
-    if (!text && f) text = await f.text();
-    if (!text && u) {
-      if (!/^https?:\/\//i.test(u)) throw new Error('Informe uma URL http(s) válida.');
-      try {
-        const r = await fetch(u, { referrerPolicy: 'no-referrer' });
-        if (!r.ok) throw 0;
-        text = await r.text();
-      } catch { throw new Error('Não consegui baixar a lista (o servidor pode bloquear acesso direto do navegador — CORS). Baixe o arquivo e use a opção de arquivo, ou cole o conteúdo.'); }
+    const { base, u, p, q } = ST.api, info = await q(`get_series_info&series_id=${c.sid}`), btns = [];
+    for (const [s, eps] of Object.entries(info.episodes || {})) for (const e of eps)
+      btns.push(h('button', { type: 'button', onclick: () => { d.close(); play(`${c.name} · T${s} E${e.episode_num}`, `${base}/series/${encodeURIComponent(u)}/${encodeURIComponent(p)}/${e.id}.${e.container_extension || 'mp4'}`); } }, `T${s} E${e.episode_num} — ${e.title || 'Episódio'}`));
+    box.replaceChildren(...(btns.length ? btns : [h('p', {}, 'Nenhum episódio disponível.')]));
+  } catch { box.replaceChildren(h('p', { class: 'err' }, 'Não foi possível carregar os episódios. Tente de novo.')); }
+}
+$('#epx').onclick = () => $('#ep').close();
+
+/* ---------- login ---------- */
+let mode = 'x';
+const setMode = (m) => { mode = m; $('#t-x').setAttribute('aria-selected', m === 'x'); $('#t-m').setAttribute('aria-selected', m === 'm'); $('#p-x').hidden = m !== 'x'; $('#p-m').hidden = m !== 'm'; $('#err').textContent = ''; };
+$('#t-x').onclick = () => setMode('x'); $('#t-m').onclick = () => setMode('m');
+document.querySelectorAll('#nav [data-tab]').forEach((b) => b.addEventListener('click', () => { go(b.dataset.tab); $('#main').focus({ preventScroll: true }); }));
+$('#out').onclick = async () => { await idbSet('session', null); location.reload(); };
+
+$('#form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const err = $('#err'), btn = $('#go'); err.textContent = ''; btn.disabled = true; btn.textContent = 'Entrando…';
+  try {
+    let sess;
+    if (mode === 'x') {
+      let base = $('#srv').value.trim(); const u = $('#usr').value.trim(), p = $('#pwd').value;
+      if (!base || !u || !p) throw new Error('Preencha servidor, usuário e senha.');
+      if (!/^https?:\/\//i.test(base)) base = 'https://' + base;
+      sess = { mode: 'x', base: base.replace(/\/+$/, ''), u, p };
+    } else {
+      let text = '';
+      const f = $('#mf').files[0], u = $('#mu').value.trim();
+      if (f) text = await f.text();
+      else if (u) {
+        if (!/^https?:\/\//i.test(u)) throw new Error('Informe um endereço http(s) válido.');
+        text = await fetch(u, { referrerPolicy: 'no-referrer' }).then((r) => { if (!r.ok) throw 0; return r.text(); }).catch(() => { throw netErr(); });
+      } else throw new Error('Informe o endereço da lista ou escolha um arquivo.');
+      if (text.length > 40e6) throw new Error('Lista grande demais (máx. ~40 MB).');
+      sess = { mode: 'm', text };
     }
-    if (!text) throw new Error('Informe uma URL, escolha um arquivo ou cole o conteúdo.');
-    if (text.length > 40e6) throw new Error('Lista grande demais (máx. ~40 MB).');
-    apply(text);
-    await idbSet('playlist', text);
-    $('dlg').close();
-  } catch (err) { msg.textContent = err.message; }
+    await start(sess);
+    if ($('#keep').checked) await idbSet('session', sess);
+  } catch (x) {
+    $('#app').hidden = true; $('#auth').hidden = false; err.textContent = x.message || 'Algo deu errado. Tente de novo.';
+  } finally { btn.disabled = false; btn.textContent = 'Entrar'; }
 });
 
+/* ---------- abertura ---------- */
 (async () => {
-  const [t, f] = await Promise.all([idbGet('playlist'), idbGet('favs')]);
-  S.favs = new Set(f || []);
-  if (t) { try { apply(t); return; } catch { /* lista salva inválida */ } }
-  render();
+  const sess = await idbGet('session');
+  const sp = $('#splash'), seen = sessionStorage.getItem('asc-splash');
+  await new Promise((r) => setTimeout(r, seen ? 0 : matchMedia('(prefers-reduced-motion:reduce)').matches ? 400 : 2100));
+  sessionStorage.setItem('asc-splash', '1');
+  sp.classList.add('out'); setTimeout(() => sp.remove(), 600);
+  if (sess) { try { await start(sess); return; } catch (x) { $('#app').hidden = true; $('#err').textContent = x.message; } }
+  $('#auth').hidden = false; $('#srv').focus({ preventScroll: true });
 })();

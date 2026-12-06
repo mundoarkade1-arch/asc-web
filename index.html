@@ -2,57 +2,66 @@
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>ASC Player</title>
-<meta name="description" content="Player web para listas IPTV (M3U/M3U8).">
+<meta name="description" content="Player web para listas IPTV: TV ao vivo, filmes e séries.">
 <meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#08171a">
 <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@400;600;800&display=swap">
 <link rel="stylesheet" href="assets/css/styles.css">
 </head>
 <body>
-<header class="top">
-  <h1>ASC<span>Player</span></h1>
-  <div class="row">
-    <button id="btnClear" class="btn ghost" type="button">Apagar dados</button>
-    <button id="btnLoad" class="btn" type="button">Carregar lista</button>
-  </div>
-</header>
-<main class="layout">
-  <section class="stage" aria-label="Player">
-    <div class="screen">
-      <video id="video" controls playsinline></video>
-      <div id="overlay" class="overlay" role="status">Escolha um canal para começar</div>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="lg" viewBox="0 0 48 48"><rect width="48" height="48" rx="14" fill="#5eead4"/><path d="M19 14l15 10-15 10z" fill="#08171a"/></symbol></svg>
+<div class="aurora" aria-hidden="true"></div>
+
+<div id="splash" aria-hidden="true"><svg class="mark" viewBox="0 0 48 48"><use href="#lg"/></svg><span>ASC Player</span></div>
+
+<main id="auth" hidden>
+  <form id="form" class="glass card" novalidate>
+    <svg class="mark sm" viewBox="0 0 48 48" aria-hidden="true"><use href="#lg"/></svg>
+    <h1>Entrar na sua lista</h1>
+    <div class="seg" role="tablist" aria-label="Tipo de acesso">
+      <button type="button" role="tab" id="t-x" aria-selected="true" aria-controls="p-x">Conta IPTV</button>
+      <button type="button" role="tab" id="t-m" aria-selected="false" aria-controls="p-m">Lista M3U</button>
     </div>
-    <div class="now">
-      <strong id="nowTitle">—</strong>
-      <span id="nowGroup" class="muted"></span>
-      <button id="btnFav" class="btn ghost" type="button" aria-pressed="false" disabled>☆ Favoritar</button>
+    <div id="p-x" role="tabpanel" aria-labelledby="t-x">
+      <label>Servidor<input id="srv" inputmode="url" autocomplete="url" placeholder="https://servidor.com:porta"></label>
+      <label>Usuário<input id="usr" autocomplete="username" autocapitalize="none" spellcheck="false"></label>
+      <label>Senha<input id="pwd" type="password" autocomplete="current-password"></label>
     </div>
-  </section>
-  <aside class="panel" aria-label="Canais">
-    <div class="tools">
-      <input id="search" type="search" placeholder="Buscar canal…" aria-label="Buscar canal" autocomplete="off">
-      <select id="group" aria-label="Categoria"></select>
+    <div id="p-m" role="tabpanel" aria-labelledby="t-m" hidden>
+      <label>Endereço da lista<input id="mu" type="url" placeholder="https://…/lista.m3u"></label>
+      <label>ou arquivo .m3u / .m3u8<input id="mf" type="file" accept=".m3u,.m3u8,.txt"></label>
     </div>
-    <div class="tabs">
-      <button class="tab" type="button" data-tab="all" aria-selected="true">Todos</button>
-      <button class="tab" type="button" data-tab="fav" aria-selected="false">Favoritos</button>
-    </div>
-    <ul id="list" class="list"></ul>
-    <button id="more" class="btn ghost more" type="button" hidden>Mostrar mais</button>
-  </aside>
-</main>
-<dialog id="dlg">
-  <form method="dialog">
-    <h2>Carregar lista</h2>
-    <label>URL da lista (M3U/M3U8)<input id="url" type="url" placeholder="https://…"></label>
-    <label>ou arquivo<input id="file" type="file" accept=".m3u,.m3u8,.txt"></label>
-    <label>ou cole o conteúdo<textarea id="paste" rows="4"></textarea></label>
-    <p id="msg" class="msg" role="alert"></p>
-    <p class="muted small">O ASC Player não fornece canais. Use apenas listas que você tem direito de acessar. A lista fica salva só neste navegador.</p>
-    <div class="row end"><button class="btn ghost" value="cancel" formnovalidate>Cancelar</button><button id="ok" class="btn" value="ok">Carregar</button></div>
+    <label class="chk"><input id="keep" type="checkbox" checked> Manter conectado neste aparelho</label>
+    <p id="err" class="err" role="alert"></p>
+    <button id="go" class="btn" type="submit">Entrar</button>
+    <p class="note">Os dados ficam salvos só neste navegador e são enviados apenas ao seu provedor. O ASC Player não fornece canais.</p>
   </form>
+</main>
+
+<div id="app" hidden>
+  <nav id="nav" class="glass" aria-label="Principal">
+    <span class="brand"><svg class="mark xs" viewBox="0 0 48 48" aria-hidden="true"><use href="#lg"/></svg>ASC Player</span>
+    <div class="tabs">
+      <button type="button" data-tab="home">Início</button>
+      <button type="button" data-tab="live">TV ao vivo</button>
+      <button type="button" data-tab="movie">Filmes</button>
+      <button type="button" data-tab="series">Séries</button>
+    </div>
+    <button id="out" type="button" class="link">Sair</button>
+  </nav>
+  <main id="main" tabindex="-1"></main>
+</div>
+
+<dialog id="pl" class="player">
+  <div class="bar glass"><strong id="plt"></strong><button id="plx" type="button" class="btn ghost">Fechar</button></div>
+  <video id="video" controls playsinline></video>
+  <div id="ov" class="ov" role="status"></div>
 </dialog>
+<dialog id="ep" class="glass sheet"><h2 id="ept"></h2><div id="epl" class="eps"></div><button id="epx" type="button" class="btn ghost">Fechar</button></dialog>
 <script type="module" src="assets/js/app.js"></script>
 </body>
 </html>
