@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ASC Player</title>
+<meta name="description" content="Player web para listas IPTV (M3U/M3U8).">
+<meta name="referrer" content="no-referrer">
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/css/styles.css">
+</head>
+<body>
+<header class="top">
+  <h1>ASC<span>Player</span></h1>
+  <div class="row">
+    <button id="btnClear" class="btn ghost" type="button">Apagar dados</button>
+    <button id="btnLoad" class="btn" type="button">Carregar lista</button>
+  </div>
+</header>
+<main class="layout">
+  <section class="stage" aria-label="Player">
+    <div class="screen">
+      <video id="video" controls playsinline></video>
+      <div id="overlay" class="overlay" role="status">Escolha um canal para começar</div>
+    </div>
+    <div class="now">
+      <strong id="nowTitle">—</strong>
+      <span id="nowGroup" class="muted"></span>
+      <button id="btnFav" class="btn ghost" type="button" aria-pressed="false" disabled>☆ Favoritar</button>
+    </div>
+  </section>
+  <aside class="panel" aria-label="Canais">
+    <div class="tools">
+      <input id="search" type="search" placeholder="Buscar canal…" aria-label="Buscar canal" autocomplete="off">
+      <select id="group" aria-label="Categoria"></select>
+    </div>
+    <div class="tabs">
+      <button class="tab" type="button" data-tab="all" aria-selected="true">Todos</button>
+      <button class="tab" type="button" data-tab="fav" aria-selected="false">Favoritos</button>
+    </div>
+    <ul id="list" class="list"></ul>
+    <button id="more" class="btn ghost more" type="button" hidden>Mostrar mais</button>
+  </aside>
+</main>
+<dialog id="dlg">
+  <form method="dialog">
+    <h2>Carregar lista</h2>
+    <label>URL da lista (M3U/M3U8)<input id="url" type="url" placeholder="https://…"></label>
+    <label>ou arquivo<input id="file" type="file" accept=".m3u,.m3u8,.txt"></label>
+    <label>ou cole o conteúdo<textarea id="paste" rows="4"></textarea></label>
+    <p id="msg" class="msg" role="alert"></p>
+    <p class="muted small">O ASC Player não fornece canais. Use apenas listas que você tem direito de acessar. A lista fica salva só neste navegador.</p>
+    <div class="row end"><button class="btn ghost" value="cancel" formnovalidate>Cancelar</button><button id="ok" class="btn" value="ok">Carregar</button></div>
+  </form>
+</dialog>
+<script type="module" src="assets/js/app.js"></script>
+</body>
+</html>
