@@ -10,6 +10,8 @@ const SEC = {
   'content-security-policy': "default-src 'none'; sandbox",
 };
 const reply = (body, status, extra = {}) => new Response(body, { status, headers: { ...SEC, 'cache-control': 'no-store', 'content-type': 'text/plain; charset=utf-8', ...extra } });
+const MEDIA_EXT = /\.(ts|m4s|mp4|m4v|mkv|avi|mov|webm|aac|mp3|m4a|flv|mpe?g|3gp|wmv|ogg|opus)$/i;
+const MEDIA_CT = /^(video|audio)\/|^(application|binary)\/octet-stream$|^application\/(mp4|mpegurl|x-mpegurl|x-matroska)$/;
 const wrap = (u) => '/proxy?u=' + encodeURIComponent(u);
 
 export function blockedHost(host) {
@@ -55,7 +57,7 @@ export async function onRequest({ request, env }) {
   const out = {};
   for (const k of ['content-range', 'accept-ranges']) { const v = up.headers.get(k); if (v) out[k] = v; }
 
-  if ((/mpegurl/.test(ct) || /\.m3u8$/i.test(target.pathname)) && up.status === 200 && len < 5e6) {
+  if ((/mpegurl/.test(ct) || ct === 'text/plain' || /\.m3u8$/i.test(target.pathname)) && up.status === 200 && len < 5e6) {
     /* Playlist pequena (HLS): lê com limite de 5 MB. Se passar disso (lista IPTV enorme, ou tamanho desconhecido),
        segue em streaming sem juntar tudo na memória do Worker. */
     const rd = up.body.getReader(), parts = [];
@@ -75,13 +77,16 @@ export async function onRequest({ request, env }) {
       async pull(c) { const { done, value } = await rd.read(); done ? c.close() : c.enqueue(value); },
       cancel() { return rd.cancel(); },
     });
-    return new Response(request.method === 'HEAD' ? null : body, { status: 200, headers: { ...SEC, 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } });
+    const raw = MEDIA_CT.test(ct) || MEDIA_EXT.test(target.pathname) || request.headers.get('sec-fetch-dest') === 'video';
+    return new Response(request.method === 'HEAD' ? null : body, { status: 200, headers: { ...SEC, 'content-type': raw ? 'application/octet-stream' : 'text/plain; charset=utf-8', 'cache-control': 'no-store' } });
   }
-  const media = /^(video|audio)\//.test(ct) || ct === 'application/octet-stream' || ct === 'application/mpegurl';
+  const dest = request.headers.get('sec-fetch-dest');
+  const media = MEDIA_CT.test(ct) || MEDIA_EXT.test(target.pathname) || dest === 'video' || dest === 'audio';   // servidores IPTV mandam tipos errados
   const img = /^image\/(png|jpe?g|gif|webp|avif|bmp|x-icon)$/.test(ct);
   if (len && !up.headers.get('content-encoding')) out['content-length'] = String(len);   // com compressão o tamanho muda
+  const type = media ? (/^(video|audio)\//.test(ct) ? ct : 'application/octet-stream') : img ? ct : 'text/plain; charset=utf-8';
   return new Response(request.method === 'HEAD' ? null : up.body, {
     status: up.status,
-    headers: { ...SEC, ...out, 'content-type': media || img ? ct : 'text/plain; charset=utf-8', 'cache-control': img && up.status === 200 ? 'public, max-age=86400' : 'no-store' },
+    headers: { ...SEC, ...out, 'content-type': type, 'cache-control': img && up.status === 200 ? 'public, max-age=86400' : 'no-store' },
   });
 }

@@ -141,10 +141,12 @@ function go(tab) {
 /* ---------- reprodução ---------- */
 const pl = $('#pl'), ov = $('#ov'), video = $('#video');
 const say = (t, e = false) => { ov.textContent = t; ov.classList.toggle('e', e); };
-const why = (e) => e?.message === 'mixed' ? 'Este canal usa http:// e o site está em https://, então o navegador bloqueia.' : 'Não foi possível reproduzir. O canal pode estar offline, bloqueado por CORS ou em formato não suportado pelo navegador.';
-function play(title, url) {
+const why = (e) => e?.message === 'mixed' ? 'Este canal usa http:// e o site está em https://, então o navegador bloqueia.'
+  : e?.code === 4 || e?.name === 'NotSupportedError' ? 'O navegador não consegue tocar este formato ou codec (comum em .mkv/.avi com áudio AC3/DTS ou vídeo HEVC). Tente outro item ou outro navegador.'
+  : 'Não foi possível reproduzir. O canal pode estar offline, o provedor pode bloquear o site ou o formato não é suportado pelo navegador.';
+function play(title, url, kind) {
   $('#plt').textContent = title; say('Carregando…'); pl.showModal();
-  player.play(video, url, (e) => say(why(e), true)).catch((e) => say(why(e), true));
+  player.play(video, url, (e) => say(why(e), true), kind).catch((e) => say(why(e), true));
 }
 video.addEventListener('playing', () => say(''));
 video.addEventListener('waiting', () => say('Carregando…'));
@@ -154,10 +156,10 @@ function showEps(c, list) {
   const box = $('#epl'), seasons = new Map();
   for (const e of list) (seasons.get(e.s) || seasons.set(e.s, []).get(e.s)).push(e);
   box.replaceChildren(...(list.length ? [...seasons].flatMap(([s, eps]) => [h('h3', {}, `Temporada ${s}`), h('div', { class: 'eps' }, ...eps.map((e) =>
-    h('button', { type: 'button', onclick: () => { $('#ep').close(); play(`${c.name} · T${s} E${e.e}`, e.url); } }, `E${e.e} — ${e.title || 'Episódio'}`)))]) : [h('p', {}, 'Nenhum episódio disponível.')]));
+    h('button', { type: 'button', onclick: () => { $('#ep').close(); play(`${c.name} · T${s} E${e.e}`, e.url, 'series'); } }, `E${e.e} — ${e.title || 'Episódio'}`)))]) : [h('p', {}, 'Nenhum episódio disponível.')]));
 }
 async function open(c) {
-  if (!c.sid && !c.eps) return play(c.name, c.url);
+  if (!c.sid && !c.eps) return play(c.name, c.url, c.kind);
   const d = $('#ep'), box = $('#epl'); $('#ept').textContent = c.name; d.showModal();
   if (c.eps) return showEps(c, c.eps);
   box.replaceChildren(h('p', { role: 'status' }, 'Carregando episódios…'));

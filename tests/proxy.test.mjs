@@ -15,6 +15,8 @@ before(async () => {
     else if (u.pathname === '/lista.m3u') { r.end('#EXTM3U\n#EXTINF:-1,Canal\nhttp://a/b.m3u8\n'); }
     else if (u.pathname === '/go') { r.statusCode = 302; r.setHeader('location', '/api'); r.end(); }
     else if (u.pathname === '/v.mp4') { const rg = q.headers.range; r.setHeader('content-type', 'video/mp4'); r.setHeader('accept-ranges', 'bytes'); if (rg) { r.statusCode = 206; r.setHeader('content-range', 'bytes 0-3/10'); r.end('abcd'); } else r.end('0123456789'); }
+    else if (u.pathname === '/seg1.ts') { r.setHeader('content-type', 'binary/octet-stream'); r.end('TSDATA'); }
+    else if (u.pathname === '/film.mkv') { r.setHeader('content-type', 'text/html'); r.end('MKVDATA'); }
     else if (u.pathname === '/evil.html') { r.setHeader('content-type', 'text/html'); r.end('<script>alert(1)</script>'); }
     else { r.statusCode = 404; r.end('x'); }
   });
@@ -69,4 +71,12 @@ test('origem fora do ar → 502; 404 da origem é repassado', async () => {
 });
 test('rewriteHls ignora linhas vazias e comentários sem URI', () => {
   assert.equal(rewriteHls('#EXTM3U\n\n#EXT-X-ENDLIST', 'http://a/b.m3u8'), '#EXTM3U\n\n#EXT-X-ENDLIST');
+});
+
+test('mídia com tipo errado do servidor (binary/octet-stream, text/html em .mkv) sai como mídia; HTML comum continua bloqueado', async () => {
+  assert.equal((await call(base + '/seg1.ts')).headers.get('content-type'), 'application/octet-stream');
+  assert.equal((await call(base + '/film.mkv')).headers.get('content-type'), 'application/octet-stream');
+  const evil = await call(base + '/evil.html');
+  assert.match(evil.headers.get('content-type'), /^text\/plain/);
+  assert.match(evil.headers.get('content-security-policy'), /sandbox/);
 });
