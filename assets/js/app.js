@@ -2,6 +2,7 @@ import { parseM3U } from './m3u.js';
 import { idbGet, idbSet } from './storage.js';
 import * as player from './player.js';
 import { runSplash } from './splash.js';
+import { viaProxy } from './proxy.js';
 
 const $ = (s) => document.querySelector(s);
 const h = (t, a = {}, ...k) => {
@@ -12,7 +13,9 @@ const h = (t, a = {}, ...k) => {
 const KIND = { live: 'TV ao vivo', movie: 'Filmes', series: 'Séries' };
 const ST = { items: { live: [], movie: [], series: [] }, tab: 'home', sess: null, api: null };
 const safe = (u, p = ['https:']) => { try { const x = new URL(u); return p.includes(x.protocol) && !x.username && !x.password ? x.href : ''; } catch { return ''; } };
-const isImg = (u) => !!safe(u);
+const HTTP = ['https:', 'http:'];
+const isImg = (u) => !!safe(u, HTTP);
+const imgSrc = (u) => viaProxy(safe(u, HTTP));
 const nm = (s) => String(s ?? '').slice(0, 200);
 const FO = () => ({ referrerPolicy: 'no-referrer', credentials: 'omit', signal: AbortSignal.timeout(45000) });
 let fails = 0, lockUntil = 0;
@@ -20,10 +23,10 @@ const kindOf = (c) => /\/movie\/|\.(mp4|mkv|avi)(\?|$)/i.test(c.url) || /filme|m
   : /\/series\/|s[eé]rie|novela/i.test(c.group + c.url) ? 'series' : 'live';
 
 /* ---------- acesso à lista ---------- */
-const netErr = () => new Error('Não foi possível conectar. Confira o endereço. Servidores http:// são bloqueados neste site (https) e alguns provedores impedem o acesso pelo navegador (CORS). Tente o arquivo M3U.');
+const netErr = () => new Error('Não foi possível conectar. Confira o endereço. O servidor pode estar offline ou recusar conexões do site. Se a lista for um arquivo, tente carregá-lo como arquivo M3U.');
 
 async function loadXtream({ base, u, p }) {
-  const q = (a) => fetch(`${base}/player_api.php?username=${encodeURIComponent(u)}&password=${encodeURIComponent(p)}${a ? '&action=' + a : ''}`, FO())
+  const q = (a) => fetch(viaProxy(`${base}/player_api.php?username=${encodeURIComponent(u)}&password=${encodeURIComponent(p)}${a ? '&action=' + a : ''}`), FO())
     .then((r) => { if (!r.ok) throw 0; return r.json(); }).catch(() => { throw netErr(); });
   const info = await q('');
   if (info?.user_info?.auth != 1) throw new Error('Usuário ou senha incorretos, ou conta inativa.');
@@ -52,7 +55,7 @@ async function start(sess) {
 /* ---------- interface ---------- */
 const art = (c) => {
   const d = h('div', { class: 'art' }, h('span', {}, c.name.slice(0, 2).toUpperCase()));
-  if (isImg(c.logo)) { const i = new Image(); i.alt = ''; i.loading = 'lazy'; i.referrerPolicy = 'no-referrer'; i.onerror = () => i.remove(); i.src = safe(c.logo); d.append(i); }
+  if (isImg(c.logo)) { const i = new Image(); i.alt = ''; i.loading = 'lazy'; i.referrerPolicy = 'no-referrer'; i.onerror = () => i.remove(); i.src = imgSrc(c.logo); d.append(i); }
   return d;
 };
 const card = (c) => h('button', { class: 'cardb ' + c.kind, type: 'button', onclick: () => open(c) }, art(c), h('b', {}, c.name));
@@ -65,7 +68,7 @@ function hero() {
   const f = [...ST.items.movie, ...ST.items.series, ...ST.items.live].filter((c) => isImg(c.logo)).slice(0, 6);
   if (!f.length) return '';
   const rail = h('div', { class: 'slides', tabindex: '0', 'aria-label': 'Indicações' }, ...f.map((c) => {
-    const bg = h('div', { class: 'bg' }); bg.style.backgroundImage = `url(${JSON.stringify(safe(c.logo))})`;
+    const bg = h('div', { class: 'bg' }); bg.style.backgroundImage = `url(${JSON.stringify(imgSrc(c.logo))})`;
     return h('article', { class: 'slide' }, bg, h('div', { class: 'info glass' }, h('span', { class: 'kind' }, KIND[c.kind]), h('h2', {}, c.name),
       h('button', { class: 'btn', type: 'button', onclick: () => open(c) }, c.sid ? 'Ver episódios' : 'Assistir')));
   }));
@@ -143,7 +146,7 @@ $('#form').addEventListener('submit', async (e) => {
       if (f) text = await f.text();
       else if (u) {
         if (!safe(u, ['https:', 'http:'])) throw new Error('Informe um endereço http(s) válido.');
-        text = await fetch(u, FO()).then((r) => { if (!r.ok) throw 0; return r.text(); }).catch(() => { throw netErr(); });
+        text = await fetch(viaProxy(u), FO()).then((r) => { if (!r.ok) throw 0; return r.text(); }).catch(() => { throw netErr(); });
       } else throw new Error('Informe o endereço da lista ou escolha um arquivo.');
       if (text.length > 40e6) throw new Error('Lista grande demais (máx. ~40 MB).');
       sess = { mode: 'm', text };

@@ -1,3 +1,4 @@
+import { viaProxy } from './proxy.js';
 // hls.js e mpegts.js são carregados sob demanda (versões fixas).
 const HLS = 'https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js';
 const TS = 'https://cdn.jsdelivr.net/npm/mpegts.js@1.7.3/dist/mpegts.js';
@@ -17,8 +18,8 @@ export function stop(video) {
 
 export async function play(video, url, onError) {
   stop(video);
-  if (location.protocol === 'https:' && url.startsWith('http:')) throw new Error('mixed');
-  const path = url.split('?')[0].toLowerCase();
+  const path = url.split('?')[0].toLowerCase();   // tipo pelo endereço original
+  url = viaProxy(url);
   if (path.endsWith('.mp4') || path.endsWith('.webm')) {
     video.src = url;
   } else if (path.endsWith('.ts')) {

@@ -1,0 +1,70 @@
+/* Proxy do ASC Player (Cloudflare Pages Functions → rota /proxy?u=<url>).
+   Permite que o site em https acesse servidores IPTV em http e sem CORS.
+   Segurança: só GET/HEAD; só chamadas do próprio site (Sec-Fetch-Site); sem user:senha na URL;
+   bloqueia hosts locais/privados; não repassa cookies; respostas não-mídia saem como text/plain com CSP sandbox.
+   Playlists HLS (.m3u8) têm os links reescritos para continuarem passando pelo proxy. Redirecionamentos voltam ao proxy. */
+
+const SEC = {
+  'x-content-type-options': 'nosniff',
+  'referrer-policy': 'no-referrer',
+  'content-security-policy': "default-src 'none'; sandbox",
+};
+const reply = (body, status, extra = {}) => new Response(body, { status, headers: { ...SEC, 'cache-control': 'no-store', 'content-type': 'text/plain; charset=utf-8', ...extra } });
+const wrap = (u) => '/proxy?u=' + encodeURIComponent(u);
+
+export function blockedHost(host) {
+  const h = host.toLowerCase().replace(/^\[|\]$/g, '');
+  if (!h || h === 'localhost' || /\.(localhost|local|internal|lan)$/.test(h)) return true;
+  if (h.includes(':')) return h === '::1' || h === '::' || /^(f[cd]|fe80|::ffff:)/.test(h);
+  const m = h.match(/^(\d+)\.(\d+)\.(\d+)\.(\d+)$/);
+  if (!m) return false;
+  const a = +m[1], b = +m[2];
+  return a === 0 || a === 10 || a === 127 || a >= 224 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127);
+}
+
+/** Reescreve uma playlist HLS para que variantes, segmentos e chaves passem pelo proxy. */
+export function rewriteHls(text, base) {
+  const w = (u) => { try { return wrap(new URL(u, base).href); } catch { return u; } };
+  return text.split(/\r?\n/).map((l) => {
+    const t = l.trim();
+    if (!t) return l;
+    return t.startsWith('#') ? l.replace(/URI="([^"]+)"/g, (_, u) => `URI="${w(u)}"`) : w(t);
+  }).join('\n');
+}
+
+export async function onRequest({ request, env }) {
+  if (request.method !== 'GET' && request.method !== 'HEAD') return reply('Método não permitido', 405, { allow: 'GET, HEAD' });
+  if (request.headers.get('sec-fetch-site') !== 'same-origin') return reply('Acesso negado', 403);
+  let target;
+  try { target = new URL(new URL(request.url).searchParams.get('u')); } catch { return reply('Endereço inválido', 400); }
+  if (!/^https?:$/.test(target.protocol) || target.username || target.password) return reply('Endereço inválido', 400);
+  if (blockedHost(target.hostname) && !env?.ASC_ALLOW_PRIVATE) return reply('Endereço não permitido', 403);
+
+  const headers = new Headers();
+  for (const k of ['range', 'user-agent', 'accept', 'accept-language']) { const v = request.headers.get(k); if (v) headers.set(k, v); }
+  let up;
+  try { up = await fetch(target.href, { method: request.method, headers, redirect: 'manual' }); } catch { return reply('Servidor de origem indisponível', 502); }
+
+  const loc = up.headers.get('location');
+  if (up.status >= 300 && up.status < 400 && loc) {
+    try { return reply(null, 302, { location: wrap(new URL(loc, target).href) }); } catch { return reply('Redirecionamento inválido', 502); }
+  }
+
+  const ct = (up.headers.get('content-type') || '').toLowerCase().split(';')[0].trim();
+  const len = Number(up.headers.get('content-length') || 0);
+  const out = {};
+  for (const k of ['content-range', 'accept-ranges']) { const v = up.headers.get(k); if (v) out[k] = v; }
+
+  if ((/mpegurl/.test(ct) || /\.m3u8$/i.test(target.pathname)) && up.status === 200 && len < 5e6) {
+    const text = await up.text();
+    const hls = text.startsWith('#EXTM3U') && text.includes('#EXT-X-');
+    return reply(request.method === 'HEAD' ? null : hls ? rewriteHls(text, target) : text, 200, { 'content-type': hls ? 'application/vnd.apple.mpegurl' : 'text/plain; charset=utf-8' });
+  }
+  const media = /^(video|audio)\//.test(ct) || ct === 'application/octet-stream' || ct === 'application/mpegurl';
+  const img = /^image\/(png|jpe?g|gif|webp|avif|bmp|x-icon)$/.test(ct);
+  if (len) out['content-length'] = String(len);
+  return new Response(request.method === 'HEAD' ? null : up.body, {
+    status: up.status,
+    headers: { ...SEC, ...out, 'content-type': media || img ? ct : 'text/plain; charset=utf-8', 'cache-control': img && up.status === 200 ? 'public, max-age=86400' : 'no-store' },
+  });
+}

@@ -4,7 +4,7 @@ Player web para listas IPTV: TV ao vivo, filmes e séries. Site estático, sem b
 
 - Entrada por **Conta IPTV** (servidor, usuário e senha no formato Xtream) ou **Lista M3U** (endereço ou arquivo).
 - Os dados ficam salvos só no navegador; "Sair" apaga.
-- Limitações: servidores `http://` não funcionam em site `https://`; alguns provedores bloqueiam acesso pelo navegador (CORS); hls.js e mpegts.js vêm do jsDelivr.
+- Servidores `http://` (a maioria das listas IPTV) passam pelo proxy do próprio site (`functions/proxy.js`, Cloudflare Pages Functions, rota `/proxy`), o que também evita bloqueio por CORS. Servidores `https://` vão direto. hls.js e mpegts.js vêm do jsDelivr.
 - O app não fornece canais.
 
 ## Abertura (splash)
@@ -21,3 +21,10 @@ Player web para listas IPTV: TV ao vivo, filmes e séries. Site estático, sem b
 - **Credenciais:** só ficam salvas se marcar “Manter conectado”; “Sair” apaga. Ficam em texto no armazenamento do navegador (sem servidor próprio, não há como proteger melhor). Use um computador de confiança. Cinco erros seguidos bloqueiam o botão por 30 s (só no navegador; não substitui limite do provedor).
 - **Terceiros:** fontes do sistema (sem Google Fonts). hls.js e mpegts.js vêm do jsDelivr com versão fixa, **sem hash SRI** ainda. Para eliminar esse risco, baixe os dois arquivos para `assets/vendor/`, troque as URLs em `assets/js/player.js` e remova `https://cdn.jsdelivr.net` da CSP.
 - Não há analytics, cookies nem anúncios.
+
+## Proxy para servidores http
+- Só GET/HEAD e só chamadas do próprio site (cabeçalho `Sec-Fetch-Site: same-origin`; navegadores muito antigos, como Safari < 16.4, não funcionam com servidores http). Recusa endereços locais/privados e URLs com usuário:senha embutido.
+- Respostas que não são vídeo/áudio/imagem saem como `text/plain` com CSP `sandbox`. Playlists HLS (.m3u8) têm segmentos e chaves reescritos para continuar no proxy; redirecionamentos voltam ao proxy.
+- **Privacidade e custo:** usuário e senha do servidor IPTV e o vídeo passam pelo seu Cloudflare (a função não registra nada). Isso consome a cota de requisições do plano. Recomenda-se uma regra de rate limiting para `/proxy` no painel do Cloudflare, pois quem forjar o cabeçalho (fora de um navegador) poderia usar o proxy.
+- Localmente, a função precisa de `wrangler pages dev` (com a variável `ASC_ALLOW_PRIVATE=1` para acessar servidores em 127.0.0.1). Hospedagens sem Pages Functions não terão o proxy.
+- Testes: `node --test tests/lottie-mini.test.mjs tests/proxy.test.mjs`.
