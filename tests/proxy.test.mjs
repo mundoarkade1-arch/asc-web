@@ -80,3 +80,8 @@ test('mídia com tipo errado do servidor (binary/octet-stream, text/html em .mkv
   assert.match(evil.headers.get('content-type'), /^text\/plain/);
   assert.match(evil.headers.get('content-security-policy'), /sandbox/);
 });
+
+test('erros do próprio proxy levam x-asc-error; erro do servidor IPTV não', async () => {
+  assert.equal((await call(base + '/api', { headers: {} })).headers.get('x-asc-error'), '1');
+  assert.equal((await call(base + '/nao-existe')).headers.get('x-asc-error'), null);
+});

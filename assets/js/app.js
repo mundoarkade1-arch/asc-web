@@ -141,12 +141,32 @@ function go(tab) {
 /* ---------- reprodução ---------- */
 const pl = $('#pl'), ov = $('#ov'), video = $('#video');
 const say = (t, e = false) => { ov.textContent = t; ov.classList.toggle('e', e); };
-const why = (e) => e?.message === 'mixed' ? 'Este canal usa http:// e o site está em https://, então o navegador bloqueia.'
-  : e?.code === 4 || e?.name === 'NotSupportedError' ? 'O navegador não consegue tocar este formato ou codec (comum em .mkv/.avi com áudio AC3/DTS ou vídeo HEVC). Tente outro item ou outro navegador.'
-  : 'Não foi possível reproduzir. O canal pode estar offline, o provedor pode bloquear o site ou o formato não é suportado pelo navegador.';
+const CODEC = 'O navegador não consegue tocar este formato ou codec (comum em .mkv/.avi com áudio AC3/DTS ou vídeo HEVC/H.265, que é o caso de muitos canais 4K). Tente outro item ou outro navegador.';
+/* Quando nada toca, pergunta ao servidor (pelo proxy) o que acontece e explica o motivo real. */
+async function diagnose(url, title, err) {
+  if (err?.code === 4 || err?.name === 'NotSupportedError') return CODEC;
+  const viaP = /^http:\/\//i.test(url), ac = new AbortController(), timer = setTimeout(() => ac.abort(), 12000);
+  try {
+    const r = await fetch(viaProxy(url), { headers: { Range: 'bytes=0-1' }, credentials: 'omit', referrerPolicy: 'no-referrer', signal: ac.signal });
+    const ours = r.headers.get('x-asc-error') === '1', ct = (r.headers.get('content-type') || '').split(';')[0], st = r.status;
+    const txt = st >= 400 ? (await r.text()).slice(0, 80) : ''; try { await r.body?.cancel(); } catch { /* ok */ }
+    if (viaP && !ours && !(r.headers.get('content-security-policy') || '').includes('sandbox')) return 'Este endereço é http:// e o site não tem o proxy (Cloudflare Worker). Sem ele o navegador bloqueia o canal. Hospedagens como o GitHub Pages não têm proxy.';
+    if (ours && st === 403) return `O proxy recusou a chamada (${txt}). Atualize a página (Ctrl+F5) ou tente outro navegador.`;
+    if (ours && st === 502) return 'O proxy do site não conseguiu falar com o servidor do canal. Ele pode estar offline ou bloquear os servidores do Cloudflare (comum em provedores IPTV).';
+    if (st === 401 || st === 403) return `O provedor recusou o acesso (HTTP ${st}). Pode ser conta vencida, limite de telas ou bloqueio dos servidores do Cloudflare.`;
+    if (st === 404) return 'O provedor não encontrou este canal (HTTP 404). A lista pode estar desatualizada.';
+    if (st >= 400) return `O provedor respondeu HTTP ${st}${txt ? ' — ' + txt : ''}.`;
+    return `O servidor respondeu (HTTP ${st}, ${ct || 'sem tipo'}), mas o navegador não conseguiu tocar. ${/4k|hevc|h\.?265/i.test(title) ? 'Canais 4K costumam usar HEVC/H.265, que muitos navegadores não decodificam.' : 'O formato ou codec pode não ser suportado.'}`;
+  } catch (e) {
+    return e?.name === 'AbortError' ? 'O servidor do canal demorou demais para responder (mais de 12 s). Provavelmente está fora do ar.'
+      : viaP ? 'Não foi possível falar com o proxy do site. Confira a conexão e se o site está publicado no Cloudflare Workers.'
+      : 'O servidor do canal bloqueia acesso de sites (CORS) ou está offline.';
+  } finally { clearTimeout(timer); }
+}
 function play(title, url, kind) {
   $('#plt').textContent = title; say('Carregando…'); pl.showModal();
-  player.play(video, url, (e) => say(why(e), true), kind).catch((e) => say(why(e), true));
+  const fail = (e) => diagnose(url, title, e).then((m) => say(m, true));
+  player.play(video, url, fail, kind).catch(fail);
 }
 video.addEventListener('playing', () => say(''));
 video.addEventListener('waiting', () => say('Carregando…'));
