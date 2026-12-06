@@ -4,7 +4,7 @@ const TS = 'https://cdn.jsdelivr.net/npm/mpegts.js@1.7.3/dist/mpegts.js';
 const cache = {};
 const load = (src) => (cache[src] ??= new Promise((res, rej) => {
   const s = document.createElement('script');
-  s.src = src; s.onload = res; s.onerror = () => { delete cache[src]; rej(new Error('lib')); };
+  s.src = src; s.crossOrigin = 'anonymous'; s.referrerPolicy = 'no-referrer'; s.onload = res; s.onerror = () => { delete cache[src]; rej(new Error('lib')); };
   document.head.append(s);
 }));
 let inst = null;

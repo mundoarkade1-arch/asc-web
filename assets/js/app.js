@@ -10,7 +10,11 @@ const h = (t, a = {}, ...k) => {
 };
 const KIND = { live: 'TV ao vivo', movie: 'Filmes', series: 'Séries' };
 const ST = { items: { live: [], movie: [], series: [] }, tab: 'home', sess: null, api: null };
-const isImg = (u) => /^https?:\/\//i.test(u || '');
+const safe = (u, p = ['https:']) => { try { const x = new URL(u); return p.includes(x.protocol) && !x.username && !x.password ? x.href : ''; } catch { return ''; } };
+const isImg = (u) => !!safe(u);
+const nm = (s) => String(s ?? '').slice(0, 200);
+const FO = () => ({ referrerPolicy: 'no-referrer', credentials: 'omit', signal: AbortSignal.timeout(45000) });
+let fails = 0, lockUntil = 0;
 const kindOf = (c) => /\/movie\/|\.(mp4|mkv|avi)(\?|$)/i.test(c.url) || /filme|movie|vod|cinema/i.test(c.group) ? 'movie'
   : /\/series\/|s[eé]rie|novela/i.test(c.group + c.url) ? 'series' : 'live';
 
@@ -18,7 +22,7 @@ const kindOf = (c) => /\/movie\/|\.(mp4|mkv|avi)(\?|$)/i.test(c.url) || /filme|m
 const netErr = () => new Error('Não foi possível conectar. Confira o endereço. Servidores http:// são bloqueados neste site (https) e alguns provedores impedem o acesso pelo navegador (CORS). Tente o arquivo M3U.');
 
 async function loadXtream({ base, u, p }) {
-  const q = (a) => fetch(`${base}/player_api.php?username=${encodeURIComponent(u)}&password=${encodeURIComponent(p)}${a ? '&action=' + a : ''}`, { referrerPolicy: 'no-referrer' })
+  const q = (a) => fetch(`${base}/player_api.php?username=${encodeURIComponent(u)}&password=${encodeURIComponent(p)}${a ? '&action=' + a : ''}`, FO())
     .then((r) => { if (!r.ok) throw 0; return r.json(); }).catch(() => { throw netErr(); });
   const info = await q('');
   if (info?.user_info?.auth != 1) throw new Error('Usuário ou senha incorretos, ou conta inativa.');
@@ -26,14 +30,14 @@ async function loadXtream({ base, u, p }) {
   const eu = encodeURIComponent(u), ep = encodeURIComponent(p), arr = (x) => (Array.isArray(x) ? x : []);
   ST.api = { base, u, p, q };
   return {
-    live: arr(L).map((x) => ({ kind: 'live', name: String(x.name), logo: x.stream_icon, url: `${base}/live/${eu}/${ep}/${x.stream_id}.m3u8` })),
-    movie: arr(M).map((x) => ({ kind: 'movie', name: String(x.name), logo: x.stream_icon, url: `${base}/movie/${eu}/${ep}/${x.stream_id}.${x.container_extension || 'mp4'}` })),
-    series: arr(S).map((x) => ({ kind: 'series', name: String(x.name), logo: x.cover, sid: x.series_id })),
+    live: arr(L).map((x) => ({ kind: 'live', name: nm(x.name), logo: x.stream_icon, url: `${base}/live/${eu}/${ep}/${x.stream_id}.m3u8` })),
+    movie: arr(M).map((x) => ({ kind: 'movie', name: nm(x.name), logo: x.stream_icon, url: `${base}/movie/${eu}/${ep}/${x.stream_id}.${x.container_extension || 'mp4'}` })),
+    series: arr(S).map((x) => ({ kind: 'series', name: nm(x.name), logo: x.cover, sid: x.series_id })),
   };
 }
 function loadM3U(text) {
   const out = { live: [], movie: [], series: [] };
-  for (const c of parseM3U(text)) { c.kind = kindOf(c); out[c.kind].push(c); }
+  for (const c of parseM3U(text)) { c.name = nm(c.name); c.kind = kindOf(c); out[c.kind].push(c); }
   return out;
 }
 async function start(sess) {
@@ -47,7 +51,7 @@ async function start(sess) {
 /* ---------- interface ---------- */
 const art = (c) => {
   const d = h('div', { class: 'art' }, h('span', {}, c.name.slice(0, 2).toUpperCase()));
-  if (isImg(c.logo)) { const i = new Image(); i.alt = ''; i.loading = 'lazy'; i.referrerPolicy = 'no-referrer'; i.onerror = () => i.remove(); i.src = c.logo; d.append(i); }
+  if (isImg(c.logo)) { const i = new Image(); i.alt = ''; i.loading = 'lazy'; i.referrerPolicy = 'no-referrer'; i.onerror = () => i.remove(); i.src = safe(c.logo); d.append(i); }
   return d;
 };
 const card = (c) => h('button', { class: 'cardb ' + c.kind, type: 'button', onclick: () => open(c) }, art(c), h('b', {}, c.name));
@@ -60,7 +64,7 @@ function hero() {
   const f = [...ST.items.movie, ...ST.items.series, ...ST.items.live].filter((c) => isImg(c.logo)).slice(0, 6);
   if (!f.length) return '';
   const rail = h('div', { class: 'slides', tabindex: '0', 'aria-label': 'Indicações' }, ...f.map((c) => {
-    const bg = h('div', { class: 'bg' }); bg.style.backgroundImage = `url(${JSON.stringify(c.logo)})`;
+    const bg = h('div', { class: 'bg' }); bg.style.backgroundImage = `url(${JSON.stringify(safe(c.logo))})`;
     return h('article', { class: 'slide' }, bg, h('div', { class: 'info glass' }, h('span', { class: 'kind' }, KIND[c.kind]), h('h2', {}, c.name),
       h('button', { class: 'btn', type: 'button', onclick: () => open(c) }, c.sid ? 'Ver episódios' : 'Assistir')));
   }));
@@ -121,28 +125,32 @@ $('#out').onclick = async () => { await idbSet('session', null); location.reload
 
 $('#form').addEventListener('submit', async (e) => {
   e.preventDefault();
-  const err = $('#err'), btn = $('#go'); err.textContent = ''; btn.disabled = true; btn.textContent = 'Entrando…';
+  const err = $('#err'), btn = $('#go');
+  if (Date.now() < lockUntil) { err.textContent = 'Muitas tentativas. Aguarde alguns segundos e tente de novo.'; return; }
+  err.textContent = ''; btn.disabled = true; btn.textContent = 'Entrando…';
   try {
     let sess;
     if (mode === 'x') {
       let base = $('#srv').value.trim(); const u = $('#usr').value.trim(), p = $('#pwd').value;
       if (!base || !u || !p) throw new Error('Preencha servidor, usuário e senha.');
       if (!/^https?:\/\//i.test(base)) base = 'https://' + base;
+      base = safe(base, ['https:', 'http:']); if (!base) throw new Error('Endereço do servidor inválido.');
       sess = { mode: 'x', base: base.replace(/\/+$/, ''), u, p };
     } else {
       let text = '';
       const f = $('#mf').files[0], u = $('#mu').value.trim();
       if (f) text = await f.text();
       else if (u) {
-        if (!/^https?:\/\//i.test(u)) throw new Error('Informe um endereço http(s) válido.');
-        text = await fetch(u, { referrerPolicy: 'no-referrer' }).then((r) => { if (!r.ok) throw 0; return r.text(); }).catch(() => { throw netErr(); });
+        if (!safe(u, ['https:', 'http:'])) throw new Error('Informe um endereço http(s) válido.');
+        text = await fetch(u, FO()).then((r) => { if (!r.ok) throw 0; return r.text(); }).catch(() => { throw netErr(); });
       } else throw new Error('Informe o endereço da lista ou escolha um arquivo.');
       if (text.length > 40e6) throw new Error('Lista grande demais (máx. ~40 MB).');
       sess = { mode: 'm', text };
     }
-    await start(sess);
+    await start(sess); fails = 0; $('#pwd').value = ''; $('#mf').value = '';
     if ($('#keep').checked) await idbSet('session', sess);
   } catch (x) {
+    if (fails++ >= 4) { lockUntil = Date.now() + 30000; fails = 0; }
     $('#app').hidden = true; $('#auth').hidden = false; err.textContent = x.message || 'Algo deu errado. Tente de novo.';
   } finally { btn.disabled = false; btn.textContent = 'Entrar'; }
 });

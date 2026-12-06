@@ -6,14 +6,13 @@
 <title>ASC Player</title>
 <meta name="description" content="Player web para listas IPTV: TV ao vivo, filmes e séries.">
 <meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self'; img-src 'self' https: data:; media-src 'self' blob: https:; connect-src https:; worker-src blob:; font-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
 <meta name="theme-color" content="#08171a">
 <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
-<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@400;600;800&display=swap">
 <link rel="stylesheet" href="assets/css/styles.css">
 </head>
 <body>
-<svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="lg" viewBox="0 0 48 48"><rect width="48" height="48" rx="14" fill="#5eead4"/><path d="M19 14l15 10-15 10z" fill="#08171a"/></symbol></svg>
+<svg width="0" height="0" class="sprite" aria-hidden="true"><symbol id="lg" viewBox="0 0 48 48"><rect width="48" height="48" rx="14" fill="#5eead4"/><path d="M19 14l15 10-15 10z" fill="#08171a"/></symbol></svg>
 <div class="aurora" aria-hidden="true"></div>
 
 <div id="splash" aria-hidden="true"><svg class="mark" viewBox="0 0 48 48"><use href="#lg"/></svg><span>ASC Player</span></div>
@@ -35,10 +34,10 @@
       <label>Endereço da lista<input id="mu" type="url" placeholder="https://…/lista.m3u"></label>
       <label>ou arquivo .m3u / .m3u8<input id="mf" type="file" accept=".m3u,.m3u8,.txt"></label>
     </div>
-    <label class="chk"><input id="keep" type="checkbox" checked> Manter conectado neste aparelho</label>
+    <label class="chk"><input id="keep" type="checkbox"> Manter conectado neste aparelho</label>
     <p id="err" class="err" role="alert"></p>
     <button id="go" class="btn" type="submit">Entrar</button>
-    <p class="note">Os dados ficam salvos só neste navegador e são enviados apenas ao seu provedor. O ASC Player não fornece canais.</p>
+    <p class="note">Nada é salvo se você não marcar “Manter conectado”; se marcar, fica só neste navegador (use Sair para apagar). Os dados vão apenas ao seu provedor. Sem cookies nem análise de uso. Ao tocar o primeiro canal, o navegador baixa a biblioteca de vídeo do jsDelivr. O ASC Player não fornece canais.</p>
   </form>
 </main>
 

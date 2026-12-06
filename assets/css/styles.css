@@ -1,6 +1,6 @@
 :root{--bg:#08171a;--tx:#eef6f4;--mut:#a3bab6;--ac:#5eead4;--err:#ffa094;--r:18px;--rs:10px;--g:linear-gradient(135deg,rgba(255,255,255,.17),rgba(255,255,255,.05));
-font:16px/1.45 "Bricolage Grotesque",system-ui,-apple-system,"Segoe UI",sans-serif;color-scheme:dark}
-*{box-sizing:border-box}[hidden]{display:none!important}
+font:16px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;color-scheme:dark}
+*{box-sizing:border-box}.sprite{position:absolute}[hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--tx);min-height:100dvh;overflow-x:hidden}
 .aurora{position:fixed;inset:0;z-index:-1;background:radial-gradient(60vmax 40vmax at 8% 0,#0f5a56aa,transparent 60%),radial-gradient(50vmax 40vmax at 100% 30%,#7a4a1f77,transparent 60%),radial-gradient(60vmax 40vmax at 30% 110%,#14424e99,transparent 60%)}
 h1,h2{margin:0;line-height:1.15}h1{font-size:1.7rem;font-weight:800}h2{font-size:1.25rem;font-weight:600}

@@ -4,7 +4,7 @@ export function parseM3U(text) {
   let cur = null;
   for (const raw of text.split(/\r?\n/)) {
     const l = raw.trim();
-    if (!l) continue;
+    if (!l || l.length > 4096) continue;
     if (l.startsWith('#EXTINF')) {
       const i = l.indexOf(',');
       const meta = i > -1 ? l.slice(0, i) : l;
@@ -17,7 +17,7 @@ export function parseM3U(text) {
     } else if (l.startsWith('#EXTGRP:') && cur) {
       cur.group = l.slice(8).trim() || cur.group;
     } else if (l[0] !== '#') {
-      if (/^https?:\/\//i.test(l)) {
+      if (/^https?:\/\//i.test(l) && out.length < 100000) {
         out.push({ id: out.length, url: l, ...(cur || { name: l, logo: '', group: 'Sem categoria' }) });
       }
       cur = null;
