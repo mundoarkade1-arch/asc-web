@@ -159,9 +159,9 @@ $('#form').addEventListener('submit', async (e) => {
 (async () => {
   const sess = await idbGet('session');
   const sp = $('#splash'), seen = sessionStorage.getItem('asc-splash');
-  await new Promise((r) => setTimeout(r, seen ? 0 : matchMedia('(prefers-reduced-motion:reduce)').matches ? 400 : 2100));
+  await new Promise((r) => setTimeout(r, seen ? 0 : matchMedia('(prefers-reduced-motion:reduce)').matches ? 400 : 3600));
   sessionStorage.setItem('asc-splash', '1');
-  sp.classList.add('out'); setTimeout(() => sp.remove(), 600);
+  sp.classList.add('out'); setTimeout(() => sp.remove(), 1500);
   if (sess) { try { await start(sess); return; } catch (x) { $('#app').hidden = true; $('#err').textContent = x.message; } }
   $('#auth').hidden = false; $('#srv').focus({ preventScroll: true });
 })();
