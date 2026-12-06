@@ -56,13 +56,30 @@ export async function onRequest({ request, env }) {
   for (const k of ['content-range', 'accept-ranges']) { const v = up.headers.get(k); if (v) out[k] = v; }
 
   if ((/mpegurl/.test(ct) || /\.m3u8$/i.test(target.pathname)) && up.status === 200 && len < 5e6) {
-    const text = await up.text();
-    const hls = text.startsWith('#EXTM3U') && text.includes('#EXT-X-');
-    return reply(request.method === 'HEAD' ? null : hls ? rewriteHls(text, target) : text, 200, { 'content-type': hls ? 'application/vnd.apple.mpegurl' : 'text/plain; charset=utf-8' });
+    /* Playlist pequena (HLS): lê com limite de 5 MB. Se passar disso (lista IPTV enorme, ou tamanho desconhecido),
+       segue em streaming sem juntar tudo na memória do Worker. */
+    const rd = up.body.getReader(), parts = [];
+    let size = 0, finished = false;
+    while (size <= 5e6) {
+      const { done, value } = await rd.read();
+      if (done) { finished = true; break; }
+      parts.push(value); size += value.byteLength;
+    }
+    if (finished) {
+      const text = new TextDecoder().decode(await new Blob(parts).arrayBuffer());
+      const hls = text.startsWith('#EXTM3U') && text.includes('#EXT-X-');
+      return reply(request.method === 'HEAD' ? null : hls ? rewriteHls(text, target) : text, 200, { 'content-type': hls ? 'application/vnd.apple.mpegurl' : 'text/plain; charset=utf-8' });
+    }
+    const body = new ReadableStream({
+      start(c) { for (const p of parts) c.enqueue(p); },
+      async pull(c) { const { done, value } = await rd.read(); done ? c.close() : c.enqueue(value); },
+      cancel() { return rd.cancel(); },
+    });
+    return new Response(request.method === 'HEAD' ? null : body, { status: 200, headers: { ...SEC, 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } });
   }
   const media = /^(video|audio)\//.test(ct) || ct === 'application/octet-stream' || ct === 'application/mpegurl';
   const img = /^image\/(png|jpe?g|gif|webp|avif|bmp|x-icon)$/.test(ct);
-  if (len) out['content-length'] = String(len);
+  if (len && !up.headers.get('content-encoding')) out['content-length'] = String(len);   // com compressão o tamanho muda
   return new Response(request.method === 'HEAD' ? null : up.body, {
     status: up.status,
     headers: { ...SEC, ...out, 'content-type': media || img ? ct : 'text/plain; charset=utf-8', 'cache-control': img && up.status === 200 ? 'public, max-age=86400' : 'no-store' },

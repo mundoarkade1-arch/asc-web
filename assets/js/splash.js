@@ -21,7 +21,7 @@ function drawLogo(ctx, size, ac, bg) {
 
 async function loadAnim(url) {
   try {
-    const r = await fetch(url, { credentials: 'omit', signal: AbortSignal.timeout(2500) });
+    const r = await fetch(url, { credentials: 'omit', signal: AbortSignal.timeout ? AbortSignal.timeout(2500) : undefined });
     if (!r.ok) throw 0;
     return new LottieMini(await r.json());
   } catch { return null; }   // sem animação: mostra a logo parada

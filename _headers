@@ -6,3 +6,11 @@
   Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()
   Cross-Origin-Opener-Policy: same-origin
   Strict-Transport-Security: max-age=31536000
+/index.html
+  Cache-Control: no-cache
+/assets/js/*
+  Cache-Control: no-cache
+/assets/anim/*
+  Cache-Control: no-cache
+/assets/css/*
+  Cache-Control: no-cache

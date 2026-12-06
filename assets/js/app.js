@@ -1,4 +1,4 @@
-import { parseM3U } from './m3u.js';
+import { parseM3U, parseM3UStream, MAX_ITEMS } from './m3u.js';
 import { idbGet, idbSet } from './storage.js';
 import * as player from './player.js';
 import { runSplash } from './splash.js';
@@ -17,7 +17,9 @@ const HTTP = ['https:', 'http:'];
 const isImg = (u) => !!safe(u, HTTP);
 const imgSrc = (u) => viaProxy(safe(u, HTTP));
 const nm = (s) => String(s ?? '').slice(0, 200);
-const FO = () => ({ referrerPolicy: 'no-referrer', credentials: 'omit', signal: AbortSignal.timeout(45000) });
+const sig = (ms) => (typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(ms) : undefined);   // aparelhos antigos não têm
+const FO = (ms = 120000) => ({ referrerPolicy: 'no-referrer', credentials: 'omit', signal: sig(ms) });   // Xtream com lista grande demora
+const LIST_TIMEOUT = 15 * 60 * 1000;   // baixar lista M3U grande (dezenas/centenas de MB)
 let fails = 0, lockUntil = 0;
 const kindOf = (c) => /\/movie\/|\.(mp4|mkv|avi)(\?|$)/i.test(c.url) || /filme|movie|vod|cinema/i.test(c.group) ? 'movie'
   : /\/series\/|s[eé]rie|novela/i.test(c.group + c.url) ? 'series' : 'live';
@@ -39,16 +41,17 @@ async function loadXtream({ base, u, p }) {
     series: arr(S).map((x) => ({ kind: 'series', name: nm(x.name), logo: x.cover, sid: x.series_id })),
   };
 }
-function loadM3U(text) {
+function sortKinds(list) {
   const out = { live: [], movie: [], series: [] };
-  for (const c of parseM3U(text)) { c.name = nm(c.name); c.kind = kindOf(c); out[c.kind].push(c); }
+  for (const c of list) { c.name = nm(c.name); c.kind = c.kind || kindOf(c); out[c.kind].push(c); }
   return out;
 }
+const loadM3U = (text) => sortKinds(parseM3U(text));
 async function start(sess) {
   ST.sess = sess;
   $('#auth').hidden = true; $('#app').hidden = false; skeleton();
-  const items = sess.mode === 'x' ? await loadXtream(sess) : loadM3U(sess.text);
-  if (!items.live.length + items.movie.length + items.series.length) throw new Error('Nenhum canal encontrado nesta lista.');
+  const items = sess.mode === 'x' ? await loadXtream(sess) : sess.items ? sortKinds(sess.items) : loadM3U(sess.text || '');
+  if (!(items.live.length + items.movie.length + items.series.length)) throw new Error('Nenhum canal encontrado nesta lista.');
   ST.items = items; go('home');
 }
 
@@ -88,7 +91,7 @@ function go(tab) {
   const all = ST.items[tab]; let q = '', n = 60;
   const grid = h('div', { class: 'grid ' + tab }), more = h('button', { class: 'btn ghost', type: 'button', hidden: '', onclick: () => { n += 60; fill(); } }, 'Mostrar mais');
   const fill = () => {
-    const v = all.filter((c) => !q || c.name.toLowerCase().includes(q));
+    const v = q ? all.filter((c) => (c._n ??= c.name.toLowerCase()).includes(q)) : all;
     grid.replaceChildren(...(v.length ? v.slice(0, n).map(card) : [h('p', { class: 'empty' }, all.length ? 'Nada encontrado para essa busca.' : `Sua lista não tem itens em ${KIND[tab]}.`)]));
     more.hidden = v.length <= n;
   };
@@ -133,7 +136,7 @@ $('#form').addEventListener('submit', async (e) => {
   if (Date.now() < lockUntil) { err.textContent = 'Muitas tentativas. Aguarde alguns segundos e tente de novo.'; return; }
   err.textContent = ''; btn.disabled = true; btn.textContent = 'Entrando…';
   try {
-    let sess;
+    let sess, notice = '';
     if (mode === 'x') {
       let base = $('#srv').value.trim(); const u = $('#usr').value.trim(), p = $('#pwd').value;
       if (!base || !u || !p) throw new Error('Preencha servidor, usuário e senha.');
@@ -141,17 +144,26 @@ $('#form').addEventListener('submit', async (e) => {
       base = safe(base, ['https:', 'http:']); if (!base) throw new Error('Endereço do servidor inválido.');
       sess = { mode: 'x', base: base.replace(/\/+$/, ''), u, p };
     } else {
-      let text = '';
       const f = $('#mf').files[0], u = $('#mu').value.trim();
-      if (f) text = await f.text();
+      let stream;
+      if (f) stream = f.stream();
       else if (u) {
         if (!safe(u, ['https:', 'http:'])) throw new Error('Informe um endereço http(s) válido.');
-        text = await fetch(viaProxy(u), FO()).then((r) => { if (!r.ok) throw 0; return r.text(); }).catch(() => { throw netErr(); });
+        const r = await fetch(viaProxy(u), FO(LIST_TIMEOUT)).catch(() => { throw netErr(); });
+        if (!r.ok || !r.body) throw netErr();
+        stream = r.body;
       } else throw new Error('Informe o endereço da lista ou escolha um arquivo.');
-      if (text.length > 40e6) throw new Error('Lista grande demais (máx. ~40 MB).');
-      sess = { mode: 'm', text };
+      const mb = (n) => (n / 1048576).toFixed(0);
+      const { items, truncated } = await parseM3UStream(stream, {
+        maxBytes: 1.5e9,
+        onProgress: (n, b) => { btn.textContent = `Lendo lista… ${n.toLocaleString('pt-BR')} itens (${mb(b)} MB)`; },
+      }).catch((e) => { if (e?.name === 'AbortError' || e?.name === 'TimeoutError') throw new Error('A lista demorou demais para baixar. Tente de novo ou baixe o arquivo e use "arquivo .m3u".'); throw netErr(); });
+      if (truncated) notice = `Lista muito grande: carreguei os primeiros ${MAX_ITEMS.toLocaleString('pt-BR')} itens.`;
+      sess = { mode: 'm', items };
     }
+    btn.textContent = 'Montando catálogo…';
     await start(sess); fails = 0; $('#pwd').value = ''; $('#mf').value = '';
+    if (notice) $('#main').prepend(h('p', { class: 'empty', role: 'status' }, notice));
     if ($('#keep').checked) await idbSet('session', sess);
   } catch (x) {
     if (fails++ >= 4) { lockUntil = Date.now() + 30000; fails = 0; }
@@ -160,14 +172,12 @@ $('#form').addEventListener('submit', async (e) => {
 });
 
 /* ---------- abertura ---------- */
-// O splash toca uma vez por sessão do navegador (recarregar ou "Sair" não repete) e roda em paralelo ao carregamento dos dados.
+// O splash toca toda vez que a página abre e roda em paralelo ao carregamento dos dados.
 (async () => {
   const sp = $('#splash'), reduced = matchMedia('(prefers-reduced-motion:reduce)').matches;
-  let seen = false;
-  try { seen = !!sessionStorage.getItem('asc-splash'); sessionStorage.setItem('asc-splash', '1'); } catch { /* armazenamento bloqueado: toca de novo */ }
-  let exited = seen; const afterExit = [];
-  if (seen) sp.remove();
-  else runSplash(sp, { reduced, onExit: () => { exited = true; afterExit.splice(0).forEach((f) => f()); } });
+  const seen = false;
+  let exited = false; const afterExit = [];
+  runSplash(sp, { reduced, onExit: () => { exited = true; afterExit.splice(0).forEach((f) => f()); } }).catch(() => { sp.remove(); exited = true; afterExit.splice(0).forEach((f) => f()); });
   const later = (f) => (exited ? f() : afterExit.push(f));
   const sess = await idbGet('session');
   const showLogin = (msg) => {
