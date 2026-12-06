@@ -1,6 +1,7 @@
 import { parseM3U } from './m3u.js';
 import { idbGet, idbSet } from './storage.js';
 import * as player from './player.js';
+import { runSplash } from './splash.js';
 
 const $ = (s) => document.querySelector(s);
 const h = (t, a = {}, ...k) => {
@@ -156,19 +157,25 @@ $('#form').addEventListener('submit', async (e) => {
 });
 
 /* ---------- abertura ---------- */
+// O splash toca uma vez por sessão do navegador (recarregar ou "Sair" não repete) e roda em paralelo ao carregamento dos dados.
 (async () => {
-  const sess = await idbGet('session'), sp = $('#splash'), wait = (ms) => new Promise((r) => setTimeout(r, ms));
-  const fast = matchMedia('(prefers-reduced-motion:reduce)').matches || sessionStorage.getItem('asc-splash');
-  await wait(fast ? 300 : 5400);
-  sessionStorage.setItem('asc-splash', '1');
-  sp.classList.add('exit'); setTimeout(() => sp.remove(), fast ? 400 : 2600);
+  const sp = $('#splash'), reduced = matchMedia('(prefers-reduced-motion:reduce)').matches;
+  let seen = false;
+  try { seen = !!sessionStorage.getItem('asc-splash'); sessionStorage.setItem('asc-splash', '1'); } catch { /* armazenamento bloqueado: toca de novo */ }
+  let exited = seen; const afterExit = [];
+  if (seen) sp.remove();
+  else runSplash(sp, { reduced, onExit: () => { exited = true; afterExit.splice(0).forEach((f) => f()); } });
+  const later = (f) => (exited ? f() : afterExit.push(f));
+  const sess = await idbGet('session');
   const showLogin = (msg) => {
     if (msg) $('#err').textContent = msg;
-    const a = $('#auth'); a.hidden = false; if (!fast) a.classList.add('in');
-    if (!matchMedia('(pointer:coarse)').matches) setTimeout(() => $('#srv').focus({ preventScroll: true }), fast ? 0 : 3700);
+    const a = $('#auth'); a.hidden = false;
+    later(() => {
+      if (!seen) a.classList.add('in');
+      if (!matchMedia('(pointer:coarse)').matches) setTimeout(() => $('#srv').focus({ preventScroll: true }), seen ? 0 : 300);
+    });
   };
   if (sess) {
-    await wait(fast ? 0 : 700);
     try { await start(sess); return; } catch (x) { $('#app').hidden = true; return showLogin(x.message); }
   }
   showLogin();

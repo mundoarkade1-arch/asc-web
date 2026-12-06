@@ -7,6 +7,14 @@ Player web para listas IPTV: TV ao vivo, filmes e séries. Site estático, sem b
 - Limitações: servidores `http://` não funcionam em site `https://`; alguns provedores bloqueiam acesso pelo navegador (CORS); hls.js e mpegts.js vêm do jsDelivr.
 - O app não fornece canais.
 
+## Abertura (splash)
+- Animação Lottie (`assets/anim/loading.json`) tocada em canvas por um player mínimo próprio (`assets/js/lottie-mini.js`, sem dependências nem CDN). A logo do app (símbolo `#lg`) substitui a peça do Lottie e a linha usa a cor da marca (`--ac`).
+- Sequência: queda e "corte" da linha (1 s) → logo assenta no centro (0,65 s) → nome da marca (0,45 s) → fade (0,4 s). Total ≈ 2,6 s.
+- Toca **uma vez por sessão do navegador** (`sessionStorage`); recarregar ou "Sair" não repete. Com `prefers-reduced-motion` mostra só a logo parada (~0,7 s). Se o JSON não carregar, mostra a logo parada e segue.
+- Não bloqueia o app: a sessão salva e a lista carregam em paralelo, por trás do overlay.
+- O player mínimo cobre só o que este arquivo usa (formas, traço, polígono, degradê, curvas bézier). Para trocar por outra animação mais complexa, use lottie-web (build light) ou dotLottie em `assets/vendor/` e ajuste `splash.js`.
+- Testes: `node --test tests/lottie-mini.test.mjs`.
+
 ## Segurança e privacidade
 - **Cabeçalhos** (`_headers`, Cloudflare): CSP restritiva, sem iframe (clickjacking), `nosniff`, sem referrer, HSTS. A mesma CSP vai em `<meta>` como reserva (sem `frame-ancestors`).
 - **Entrada não confiável:** nomes e logos da lista são inseridos só como texto/URL validada (`https`, sem usuário:senha embutido); limites de linha, itens (100 mil) e tamanho (~40 MB); consultas com timeout e sem cookies.
