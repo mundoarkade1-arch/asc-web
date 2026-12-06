@@ -56,7 +56,10 @@ O player descobre o motivo real antes de mostrar a mensagem:
 - Logos e capas passam pelo cache do Cloudflare (24 h).
 
 ## Categorias, busca e favoritos
-- Cada aba (TV ao vivo, Filmes, Séries) tem um painel de **Categorias** ao lado (no celular, um botão que abre e fecha). Há busca de categoria, contagem em cada uma e **grupos por prefixo**: "BR | FILMES" vira o grupo BR com a categoria FILMES, e países diferentes não se misturam. BR vem primeiro; categorias adultas ficam num grupo "+18" no fim. Código em `assets/js/cats.js`.
+- Cada aba tem a barra de busca, o botão **Categorias** (abre uma janela com busca e todas as categorias) e atalhos rápidos por assunto.
+- As categorias são agrupadas **por assunto** (`assets/js/cats.js`). TV ao vivo: Jogos do dia, Canais abertos, Documentários, Novelas, Filmes e séries, Esportes, Notícias, Infantil, Música, Outros canais e, por último, Rádio e Adultos. Filmes e Séries: Lançamentos primeiro, adulto por último. Dentro de cada assunto, BR vem primeiro. Para mudar a ordem, edite a lista `LIVE` em `cats.js`.
+- No Início: Jogos do dia, destaques, Favoritos, Canais abertos, Filmes, Séries e Esportes.
 - A busca por nome procura em **todas** as categorias.
-- **Favoritos:** estrela em cada item; ficam numa categoria "Favoritos" de cada aba e numa linha no Início. Guardados só no navegador (IndexedDB), por tipo + nome + categoria, sem a URL (que leva usuário e senha).
-- **Limite de telas:** se o provedor diz que a única tela está em uso, o site espera e tenta de novo até 2 vezes (8 s); entre métodos de reprodução há uma pausa de 2,5 s para o provedor soltar a conexão anterior.
+- **Favoritos:** estrela em cada item; guardados só no navegador (IndexedDB), por tipo + nome + categoria, sem a URL (que leva usuário e senha).
+- **Limite de telas:** se o provedor diz que a única tela está em uso, o site espera e tenta de novo até 2 vezes (8 s); entre métodos de reprodução há uma pausa de 2,5 s.
+- Visual: fundo com brilho suave, menu de vidro, cantos arredondados, animações leves (desligadas com `prefers-reduced-motion`).

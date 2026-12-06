@@ -13,7 +13,7 @@ const h = (t, a = {}, ...k) => {
   e.append(...k); return e;
 };
 const KIND = { live: 'TV ao vivo', movie: 'Filmes', series: 'Séries' };
-const ST = { items: { live: [], movie: [], series: [] }, tab: 'home', sess: null, api: null, fav: new Set() };
+const ST = { items: { live: [], movie: [], series: [] }, tab: 'home', sess: null, api: null, fav: new Set(), cats: {} };
 const safe = (u, p = ['https:']) => { try { const x = new URL(u); return p.includes(x.protocol) && !x.username && !x.password ? x.href : ''; } catch { return ''; } };
 const HTTP = ['https:', 'http:'];
 const isImg = (u) => !!safe(u, HTTP);
@@ -82,7 +82,8 @@ async function start(sess) {
   const items = sess.mode === 'x' ? await loadXtream(sess) : sess.items ? sortKinds(sess.items) : loadM3U(sess.text || '');
   if (!(items.live.length + items.movie.length + items.series.length)) throw new Error('Nenhum canal encontrado nesta lista.');
   const f = await idbGet('fav'); ST.fav = new Set(Array.isArray(f) ? f : []);
-  ST.items = items; go('home');
+  ST.items = items; ST.cats = { live: buildCats(items.live, 'live'), movie: buildCats(items.movie, 'movie'), series: buildCats(items.series, 'series') };
+  go('home');
 }
 
 /* ---------- interface ---------- */
@@ -131,46 +132,65 @@ function hero() {
 }
 function skeleton() { $('#main').replaceChildren(h('div', { class: 'rail', role: 'status', 'aria-label': 'Carregando sua lista' }, ...Array.from({ length: 8 }, () => h('div', { class: 'skel' })))); }
 
-const wide = matchMedia('(min-width:900px)');
 const favRow = () => {
   const a = Object.values(ST.items).flat().filter(isFav).slice(0, 24); if (!a.length) return '';
   return h('section', {}, h('div', { class: 'rowh' }, h('h2', {}, 'Favoritos')), h('div', { class: 'rail' }, ...a.map(card)));
 };
-function go(tab) {
+/* Itens de TV ao vivo de uma seção (ex.: "Jogos do dia"). */
+const secItems = (tab, name) => { const g = ST.cats[tab]?.find((x) => x.name === name); if (!g) return []; const set = new Set(g.cats.map((x) => x.cat)); return ST.items[tab].filter((c) => set.has(c.cat)); };
+const secRow = (name) => {
+  const a = secItems('live', name); if (!a.length) return '';
+  return h('section', {}, h('div', { class: 'rowh' }, h('h2', {}, name), h('button', { class: 'link', type: 'button', onclick: () => go('live', 'sec:' + name) }, 'Ver tudo')), h('div', { class: 'rail' }, ...a.slice(0, 24).map(card)));
+};
+const dlg = $('#cs');
+dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
+$('#csx').onclick = () => dlg.close();
+
+function go(tab, start = '') {
   ST.tab = tab; clearInterval(heroTimer); onFav = null;
   document.querySelectorAll('#nav [data-tab]').forEach((b) => b.setAttribute('aria-current', b.dataset.tab === tab));
   const m = $('#main');
-  if (tab === 'home') return m.replaceChildren(hero(), favRow(), row('movie'), row('series'), row('live'));
-  const all = ST.items[tab], groups = buildCats(all); let q = '', cat = '', n = 60, cs = '';
+  if (tab === 'home') {
+    const rows = [secRow('Jogos do dia'), hero(), favRow(), secRow('Canais abertos'), row('movie'), row('series'), secRow('Esportes')];
+    if (ST.items.live.length && !rows[0] && !rows[3] && !rows[6]) rows.push(row('live'));   // lista sem essas seções: mostra a TV ao vivo inteira
+    return m.replaceChildren(...rows);
+  }
+  const all = ST.items[tab], groups = ST.cats[tab] || []; let q = '', cat = start, n = 60;
+  const sets = new Map(), setOf = (name) => sets.get(name) || sets.set(name, new Set((groups.find((x) => x.name === name)?.cats || []).map((x) => x.cat))).get(name);
+  const nameOf = () => (cat === '' ? 'Todos' : cat === '__fav' ? 'Favoritos' : cat.startsWith('sec:') ? cat.slice(4) : catParts(cat).label);
   const grid = h('div', { class: 'grid ' + tab }), more = h('button', { class: 'btn ghost', type: 'button', hidden: '', onclick: () => { n += 60; fill(); } }, 'Mostrar mais');
-  const info = h('p', { class: 'muted', role: 'status' }), sum = h('span', {}), catList = h('div', { class: 'catlist' });
-  const nameOf = () => (cat === '' ? 'Todos' : cat === '__fav' ? 'Favoritos' : catParts(cat).label);
-  const box = h('details', { class: 'catbox', ...(wide.matches ? { open: '' } : {}) }, h('summary', {}, 'Categorias: ', sum),
-    h('input', { type: 'search', placeholder: 'Buscar categoria', 'aria-label': 'Buscar categoria', oninput: (e) => { cs = e.target.value.trim().toLowerCase(); cats(); } }), catList);
-  const pick = (val) => { cat = val; n = 60; q = ''; s.value = ''; cats(); fill(); if (!wide.matches) box.open = false; };
-  const btn = (label, val, count) => h('button', { class: 'catb', type: 'button', 'aria-pressed': String(val === cat), onclick: () => pick(val) }, h('span', {}, label), h('i', {}, count.toLocaleString('pt-BR')));
-  function cats() {
-    const parts = [btn('Todos', '', all.length), btn('★ Favoritos', '__fav', all.filter(isFav).length)];
+  const info = h('p', { class: 'muted', role: 'status' }), cur = h('b', {}, 'Todos'), quick = h('div', { class: 'quick', role: 'group', 'aria-label': 'Atalhos de categoria' });
+  const pick = (val) => { cat = val; n = 60; q = ''; s.value = ''; chips(); fill(); if (dlg.open) dlg.close(); };
+  const chip = (label, val, count) => h('button', { class: 'chip', type: 'button', 'aria-pressed': String(val === cat), onclick: () => pick(val) }, label, h('i', {}, count.toLocaleString('pt-BR')));
+  function chips() {
+    quick.replaceChildren(chip('Todos', '', all.length), chip('★ Favoritos', '__fav', all.filter(isFav).length), ...groups.map((g) => chip(g.name, 'sec:' + g.name, g.count)));
+    cur.textContent = nameOf();
+  }
+  function sheet() {
+    const term = $('#csq').value.trim().toLowerCase();
+    const tile = (label, val, count, tag) => h('button', { class: 'tile', type: 'button', 'aria-pressed': String(val === cat), onclick: () => pick(val) }, h('span', {}, label), tag ? h('small', {}, tag) : '', h('i', {}, count.toLocaleString('pt-BR')));
+    const parts = [h('div', { class: 'tiles' }, tile('Todos', '', all.length), tile('★ Favoritos', '__fav', all.filter(isFav).length))];
     for (const g of groups) {
-      const list = g.cats.filter((x) => !cs || x.label.toLowerCase().includes(cs) || g.prefix.toLowerCase().includes(cs));
+      const list = g.cats.filter((x) => !term || x.cat.toLowerCase().includes(term) || g.name.toLowerCase().includes(term));
       if (!list.length) continue;
-      const items = list.map((x) => btn(x.label, x.cat, x.count));
-      parts.push(g.prefix && groups.length > 1
-        ? h('details', { class: 'catgrp', ...(cs || g === groups[0] || g.cats.some((x) => x.cat === cat) ? { open: '' } : {}) }, h('summary', {}, h('span', {}, g.prefix === '+18' ? '+18' : g.prefix), h('i', {}, g.count.toLocaleString('pt-BR'))), ...items)
-        : h('div', { class: 'catgrp' }, ...items));
+      parts.push(h('section', { class: 'sec' }, h('button', { class: 'sech', type: 'button', onclick: () => pick('sec:' + g.name) }, h('h3', {}, g.name), h('span', {}, `Ver tudo · ${g.count.toLocaleString('pt-BR')}`)),
+        h('div', { class: 'tiles' }, ...list.map((x) => tile(x.label, x.cat, x.count, x.prefix)))));
     }
-    catList.replaceChildren(...parts); sum.textContent = nameOf();
+    if (parts.length === 1 && term) parts.push(h('p', { class: 'empty' }, 'Nenhuma categoria com esse nome.'));
+    $('#csb').replaceChildren(...parts);
   }
   const fill = () => {
-    const v = q ? all.filter((c) => (c._n ??= c.name.toLowerCase()).includes(q)) : cat === '__fav' ? all.filter(isFav) : cat ? all.filter((c) => c.cat === cat) : all;
+    const v = q ? all.filter((c) => (c._n ??= c.name.toLowerCase()).includes(q)) : cat === '__fav' ? all.filter(isFav) : cat.startsWith('sec:') ? all.filter((c) => setOf(cat.slice(4)).has(c.cat)) : cat ? all.filter((c) => c.cat === cat) : all;
     grid.replaceChildren(...(v.length ? v.slice(0, n).map(card) : [h('p', { class: 'empty' }, cat === '__fav' && !q ? 'Você ainda não marcou favoritos. Toque na estrela de um item.' : all.length ? 'Nada encontrado. Troque a categoria ou a busca.' : `Sua lista não tem itens em ${KIND[tab]}.`)]));
     more.hidden = v.length <= n;
     info.textContent = v.length ? `${Math.min(n, v.length).toLocaleString('pt-BR')} de ${v.length.toLocaleString('pt-BR')}${q ? ` para “${q}” (em todas as categorias)` : ` em ${nameOf()}`}` : '';
   };
-  onFav = () => { cats(); if (cat === '__fav') fill(); };
+  onFav = () => { chips(); if (cat === '__fav') fill(); };
   let t; const s = h('input', { type: 'search', placeholder: `Buscar em ${KIND[tab]}`, 'aria-label': `Buscar em ${KIND[tab]}`, oninput: (e) => { clearTimeout(t); t = setTimeout(() => { q = e.target.value.trim().toLowerCase(); n = 60; fill(); }, 150); } });
-  m.replaceChildren(h('h1', {}, KIND[tab]), h('div', { class: 'browse' }, h('aside', { class: 'cats' }, box), h('div', { class: 'results' }, s, info, grid, more)));
-  cats(); fill();
+  const open = h('button', { class: 'catbtn', type: 'button', onclick: () => { $('#csq').value = ''; sheet(); dlg.showModal(); } }, h('span', { 'aria-hidden': 'true' }, '☰'), 'Categorias', cur);
+  $('#csq').oninput = sheet;
+  m.replaceChildren(h('h1', {}, KIND[tab]), h('div', { class: 'results' }, h('div', { class: 'toolbar' }, s, open), quick, info, grid, more));
+  chips(); fill();
 }
 
 /* ---------- reprodução ---------- */
