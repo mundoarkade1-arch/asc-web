@@ -4,6 +4,7 @@ import * as player from './player.js';
 import { runSplash } from './splash.js';
 import { viaProxy } from './proxy.js';
 import { liveExt, accountProblem } from './account.js';
+import { catParts, buildCats } from './cats.js';
 
 const $ = (s) => document.querySelector(s);
 const h = (t, a = {}, ...k) => {
@@ -12,7 +13,7 @@ const h = (t, a = {}, ...k) => {
   e.append(...k); return e;
 };
 const KIND = { live: 'TV ao vivo', movie: 'Filmes', series: 'Séries' };
-const ST = { items: { live: [], movie: [], series: [] }, tab: 'home', sess: null, api: null };
+const ST = { items: { live: [], movie: [], series: [] }, tab: 'home', sess: null, api: null, fav: new Set() };
 const safe = (u, p = ['https:']) => { try { const x = new URL(u); return p.includes(x.protocol) && !x.username && !x.password ? x.href : ''; } catch { return ''; } };
 const HTTP = ['https:', 'http:'];
 const isImg = (u) => !!safe(u, HTTP);
@@ -32,7 +33,7 @@ const kindOf = (c) => {
   if (/\.(mp4|mkv|avi|mov|wmv)(\?|$)/i.test(u) || /filme|movie|vod|cinema|lan[cç]amento/.test(g)) return 'movie';
   return 'live';
 };
-const catOf = (g) => { const p = String(g || '').split(/\s*[|»>/]\s*/).map((x) => x.trim()).filter(Boolean); return (p.length > 1 ? p.slice(1).join(' · ') : p[0] || 'Geral').slice(0, 60); };
+const catOf = (g) => String(g || '').trim().replace(/\s+/g, ' ').slice(0, 80) || 'Geral';   // nome completo; o prefixo (BR | ...) é separado em cats.js
 /* Episódios soltos ("Nome S01E02") viram uma série só, com os episódios dentro. */
 function groupSeries(list) {
   const by = new Map(), out = [];
@@ -80,6 +81,7 @@ async function start(sess) {
   $('#auth').hidden = true; $('#app').hidden = false; skeleton();
   const items = sess.mode === 'x' ? await loadXtream(sess) : sess.items ? sortKinds(sess.items) : loadM3U(sess.text || '');
   if (!(items.live.length + items.movie.length + items.series.length)) throw new Error('Nenhum canal encontrado nesta lista.');
+  const f = await idbGet('fav'); ST.fav = new Set(Array.isArray(f) ? f : []);
   ST.items = items; go('home');
 }
 
@@ -89,7 +91,17 @@ const art = (c) => {
   if (isImg(c.logo)) { const i = new Image(); i.alt = ''; i.loading = 'lazy'; i.referrerPolicy = 'no-referrer'; i.onerror = () => i.remove(); i.src = imgSrc(c.logo); d.append(i); }
   return d;
 };
-const card = (c) => h('button', { class: 'cardb ' + c.kind, type: 'button', onclick: () => open(c) }, art(c), h('b', {}, c.name), c.cat && c.kind !== 'live' ? h('small', {}, c.cat) : '');
+/* Favoritos: guardados só neste navegador, por tipo + nome + categoria (nunca a URL, que leva usuário e senha). */
+const fk = (c) => `${c.kind}|${c.name}|${c.cat}`;
+const isFav = (c) => ST.fav.has(fk(c));
+let onFav = null;
+const card = (c) => {
+  const star = h('button', { class: 'fav', type: 'button', 'aria-label': 'Favorito: ' + c.name, 'aria-pressed': String(isFav(c)), onclick: () => {
+    const k = fk(c); ST.fav.has(k) ? ST.fav.delete(k) : ST.fav.add(k); idbSet('fav', [...ST.fav]);
+    star.setAttribute('aria-pressed', String(isFav(c))); star.textContent = isFav(c) ? '★' : '☆'; if (onFav) onFav();
+  } }, isFav(c) ? '★' : '☆');
+  return h('div', { class: 'cw ' + c.kind }, h('button', { class: 'cardb ' + c.kind, type: 'button', onclick: () => open(c) }, art(c), h('b', {}, c.name), c.cat && c.kind !== 'live' ? h('small', {}, catParts(c.cat).label) : ''), star);
+};
 const withImg = (a) => a.filter((c) => isImg(c.logo));
 const spread = (a, n) => (a.length <= n ? a : Array.from({ length: n }, (_, i) => a[Math.floor((i * a.length) / n)]));
 const row = (k) => {
@@ -106,7 +118,7 @@ function hero() {
   const rail = h('div', { class: 'slides', tabindex: '0', 'aria-label': 'Filmes e séries em destaque' }, ...f.map((c) => {
     const bg = h('div', { class: 'bg' }); bg.style.backgroundImage = `url(${JSON.stringify(imgSrc(c.logo))})`;
     const p = new Image(); p.className = 'pst'; p.alt = ''; p.referrerPolicy = 'no-referrer'; p.src = imgSrc(c.logo);
-    return h('article', { class: 'slide' }, bg, h('div', { class: 'sc' }, h('span', { class: 'kind' }, KIND[c.kind]), h('h2', {}, c.name), c.cat ? h('p', { class: 'cat' }, c.cat) : '',
+    return h('article', { class: 'slide' }, bg, h('div', { class: 'sc' }, h('span', { class: 'kind' }, KIND[c.kind]), h('h2', {}, c.name), c.cat ? h('p', { class: 'cat' }, catParts(c.cat).label) : '',
       h('button', { class: 'btn', type: 'button', onclick: () => open(c) }, c.kind === 'series' ? 'Ver episódios' : 'Assistir')), p);
   }));
   const n = h('span', {}, `1 de ${f.length}`), calm = matchMedia('(prefers-reduced-motion:reduce)').matches;
@@ -119,25 +131,46 @@ function hero() {
 }
 function skeleton() { $('#main').replaceChildren(h('div', { class: 'rail', role: 'status', 'aria-label': 'Carregando sua lista' }, ...Array.from({ length: 8 }, () => h('div', { class: 'skel' })))); }
 
+const wide = matchMedia('(min-width:900px)');
+const favRow = () => {
+  const a = Object.values(ST.items).flat().filter(isFav).slice(0, 24); if (!a.length) return '';
+  return h('section', {}, h('div', { class: 'rowh' }, h('h2', {}, 'Favoritos')), h('div', { class: 'rail' }, ...a.map(card)));
+};
 function go(tab) {
-  ST.tab = tab; clearInterval(heroTimer);
+  ST.tab = tab; clearInterval(heroTimer); onFav = null;
   document.querySelectorAll('#nav [data-tab]').forEach((b) => b.setAttribute('aria-current', b.dataset.tab === tab));
   const m = $('#main');
-  if (tab === 'home') return m.replaceChildren(hero(), row('movie'), row('series'), row('live'));
-  const all = ST.items[tab]; let q = '', cat = '', n = 60;
-  const counts = new Map(); for (const c of all) counts.set(c.cat, (counts.get(c.cat) || 0) + 1);
-  const cats = [...counts].sort((a, b) => b[1] - a[1]).slice(0, 40);
+  if (tab === 'home') return m.replaceChildren(hero(), favRow(), row('movie'), row('series'), row('live'));
+  const all = ST.items[tab], groups = buildCats(all); let q = '', cat = '', n = 60, cs = '';
   const grid = h('div', { class: 'grid ' + tab }), more = h('button', { class: 'btn ghost', type: 'button', hidden: '', onclick: () => { n += 60; fill(); } }, 'Mostrar mais');
-  const chips = h('div', { class: 'chips', role: 'group', 'aria-label': 'Categorias' });
-  const chip = (label, val) => { const b = h('button', { class: 'chip', type: 'button', 'aria-pressed': String(val === cat), onclick: () => { cat = val; n = 60; chips.querySelectorAll('.chip').forEach((x) => x.setAttribute('aria-pressed', String(x === b))); fill(); } }, label); return b; };
-  chips.append(chip(`Todos (${all.length.toLocaleString('pt-BR')})`, ''), ...cats.map(([c, k]) => chip(`${c} (${k.toLocaleString('pt-BR')})`, c)));
+  const info = h('p', { class: 'muted', role: 'status' }), sum = h('span', {}), catList = h('div', { class: 'catlist' });
+  const nameOf = () => (cat === '' ? 'Todos' : cat === '__fav' ? 'Favoritos' : catParts(cat).label);
+  const box = h('details', { class: 'catbox', ...(wide.matches ? { open: '' } : {}) }, h('summary', {}, 'Categorias: ', sum),
+    h('input', { type: 'search', placeholder: 'Buscar categoria', 'aria-label': 'Buscar categoria', oninput: (e) => { cs = e.target.value.trim().toLowerCase(); cats(); } }), catList);
+  const pick = (val) => { cat = val; n = 60; q = ''; s.value = ''; cats(); fill(); if (!wide.matches) box.open = false; };
+  const btn = (label, val, count) => h('button', { class: 'catb', type: 'button', 'aria-pressed': String(val === cat), onclick: () => pick(val) }, h('span', {}, label), h('i', {}, count.toLocaleString('pt-BR')));
+  function cats() {
+    const parts = [btn('Todos', '', all.length), btn('★ Favoritos', '__fav', all.filter(isFav).length)];
+    for (const g of groups) {
+      const list = g.cats.filter((x) => !cs || x.label.toLowerCase().includes(cs) || g.prefix.toLowerCase().includes(cs));
+      if (!list.length) continue;
+      const items = list.map((x) => btn(x.label, x.cat, x.count));
+      parts.push(g.prefix && groups.length > 1
+        ? h('details', { class: 'catgrp', ...(cs || g === groups[0] || g.cats.some((x) => x.cat === cat) ? { open: '' } : {}) }, h('summary', {}, h('span', {}, g.prefix === '+18' ? '+18' : g.prefix), h('i', {}, g.count.toLocaleString('pt-BR'))), ...items)
+        : h('div', { class: 'catgrp' }, ...items));
+    }
+    catList.replaceChildren(...parts); sum.textContent = nameOf();
+  }
   const fill = () => {
-    const v = all.filter((c) => (!cat || c.cat === cat) && (!q || (c._n ??= c.name.toLowerCase()).includes(q)));
-    grid.replaceChildren(...(v.length ? v.slice(0, n).map(card) : [h('p', { class: 'empty' }, all.length ? 'Nada encontrado. Troque a categoria ou a busca.' : `Sua lista não tem itens em ${KIND[tab]}.`)]));
+    const v = q ? all.filter((c) => (c._n ??= c.name.toLowerCase()).includes(q)) : cat === '__fav' ? all.filter(isFav) : cat ? all.filter((c) => c.cat === cat) : all;
+    grid.replaceChildren(...(v.length ? v.slice(0, n).map(card) : [h('p', { class: 'empty' }, cat === '__fav' && !q ? 'Você ainda não marcou favoritos. Toque na estrela de um item.' : all.length ? 'Nada encontrado. Troque a categoria ou a busca.' : `Sua lista não tem itens em ${KIND[tab]}.`)]));
     more.hidden = v.length <= n;
+    info.textContent = v.length ? `${Math.min(n, v.length).toLocaleString('pt-BR')} de ${v.length.toLocaleString('pt-BR')}${q ? ` para “${q}” (em todas as categorias)` : ` em ${nameOf()}`}` : '';
   };
+  onFav = () => { cats(); if (cat === '__fav') fill(); };
   let t; const s = h('input', { type: 'search', placeholder: `Buscar em ${KIND[tab]}`, 'aria-label': `Buscar em ${KIND[tab]}`, oninput: (e) => { clearTimeout(t); t = setTimeout(() => { q = e.target.value.trim().toLowerCase(); n = 60; fill(); }, 150); } });
-  m.replaceChildren(h('h1', {}, KIND[tab]), h('div', { class: 'tools' }, s, all.length ? chips : ''), grid, more); fill();
+  m.replaceChildren(h('h1', {}, KIND[tab]), h('div', { class: 'browse' }, h('aside', { class: 'cats' }, box), h('div', { class: 'results' }, s, info, grid, more)));
+  cats(); fill();
 }
 
 /* ---------- reprodução ---------- */
@@ -187,14 +220,22 @@ async function diagnose(url, title, err) {
       : 'O servidor do canal bloqueia acesso de sites (CORS) ou está offline.';
   }
 }
-function play(title, url, kind) {
-  $('#plt').textContent = title; say('Carregando…'); pl.showModal();
-  const fail = (e) => diagnose(url, title, e).then((m) => say(m, true));
+let playId = 0;
+function play(title, url, kind, tries = 0) {
+  const id = ++playId;
+  $('#plt').textContent = title; say('Carregando…'); if (!pl.open) pl.showModal();
+  const fail = (e) => diagnose(url, title, e).then((m) => {
+    if (id !== playId || !pl.open) return;
+    if (tries < 2 && m.startsWith('Limite de telas')) {   // muitas vezes é o próprio canal anterior ainda sendo liberado pelo provedor
+      say(`${m} Tentando de novo em 8 segundos…`, true);
+      setTimeout(() => { if (id === playId && pl.open) play(title, url, kind, tries + 1); }, 8000);
+    } else say(m, true);
+  });
   player.play(video, url, fail, kind).catch(fail);
 }
 video.addEventListener('playing', () => say(''));
 video.addEventListener('waiting', () => say('Carregando…'));
-pl.addEventListener('close', () => player.stop(video));
+pl.addEventListener('close', () => { playId++; player.stop(video); });
 $('#plx').onclick = () => pl.close();
 function showEps(c, list) {
   const box = $('#epl'), seasons = new Map();

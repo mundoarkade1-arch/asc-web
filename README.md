@@ -54,3 +54,9 @@ O player descobre o motivo real antes de mostrar a mensagem:
 - **Código 4 do navegador** não significa mais "codec" automaticamente: o navegador usa o mesmo código quando o servidor responde erro HTTP. O diagnóstico confere o servidor primeiro.
 - **Troca de canal rápida:** respostas atrasadas de uma tentativa antiga são ignoradas (`player.js`), e erros fatais de mídia do hls.js ganham uma recuperação antes de passar ao próximo método.
 - Logos e capas passam pelo cache do Cloudflare (24 h).
+
+## Categorias, busca e favoritos
+- Cada aba (TV ao vivo, Filmes, Séries) tem um painel de **Categorias** ao lado (no celular, um botão que abre e fecha). Há busca de categoria, contagem em cada uma e **grupos por prefixo**: "BR | FILMES" vira o grupo BR com a categoria FILMES, e países diferentes não se misturam. BR vem primeiro; categorias adultas ficam num grupo "+18" no fim. Código em `assets/js/cats.js`.
+- A busca por nome procura em **todas** as categorias.
+- **Favoritos:** estrela em cada item; ficam numa categoria "Favoritos" de cada aba e numa linha no Início. Guardados só no navegador (IndexedDB), por tipo + nome + categoria, sem a URL (que leva usuário e senha).
+- **Limite de telas:** se o provedor diz que a única tela está em uso, o site espera e tenta de novo até 2 vezes (8 s); entre métodos de reprodução há uma pausa de 2,5 s para o provedor soltar a conexão anterior.

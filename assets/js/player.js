@@ -8,6 +8,7 @@ const load = (name) => (cache[name] ??= new Promise((res, rej) => {
   document.head.append(s);
 }));
 const DIRECT = new Set(['mp4', 'm4v', 'webm', 'mkv', 'mov', 'avi', 'ogv', 'mp3', 'm4a', 'aac', 'ogg', 'opus', 'flv', 'mpg', 'mpeg', 'wmv', '3gp']);
+const GAP = 2500;
 let inst = null, onVideoError = null, sid = 0;   // sid muda a cada stop(): respostas atrasadas de uma tentativa antiga são ignoradas
 
 export function stop(video) {
@@ -36,7 +37,8 @@ export async function play(video, url, onError, kind = 'live') {
     if (inst) { try { inst.destroy(); } catch { /* ok */ } inst = null; }
     if (onVideoError) { video.removeEventListener('error', onVideoError); onVideoError = null; }
     if (++i >= chain.length) { onError(last || video.error || new Error('fail')); return; }
-    run(chain[i]).catch(next);
+    const step = chain[i], go = () => { if (alive()) run(step).catch(next); };
+    if (i === 0) go(); else setTimeout(go, GAP);   // espera o provedor soltar a conexão anterior (conta com 1 tela)
   };
   const run = async (step) => {
     if (step === 'direct') {

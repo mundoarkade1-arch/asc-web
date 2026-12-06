@@ -77,3 +77,21 @@ h1{font-size:1.8rem}.hc{left:20px;bottom:12px}}
 #auth.in .card{animation:rise .5s cubic-bezier(.2,.7,.2,1) both}
 @keyframes rise{from{opacity:0;transform:translateY(18px)}to{opacity:1;transform:none}}
 @media(prefers-reduced-motion:reduce){#splash.on span,#auth.in .card{animation:none;opacity:1}#splash{transition-duration:.2s}.slides{scroll-behavior:auto}}
+
+.cw{position:relative;flex:none;width:160px;scroll-snap-align:start}.cw.live{width:220px}.grid .cw,.grid .cw.live{width:auto}.cw>.cardb.cardb{width:100%}
+.fav{position:absolute;top:6px;right:6px;z-index:2;width:40px;height:40px;border-radius:50%;border:0;background:#0d1114cc;color:#fff;cursor:pointer;font-size:1.2rem;line-height:1}
+.fav[aria-pressed=true]{color:#ffd166}.fav:hover{background:#0d1114}
+.browse{display:grid;grid-template-columns:290px minmax(0,1fr);gap:24px;align-items:start}
+.cats{position:sticky;top:68px}
+.catbox{border:1px solid var(--ln);border-radius:var(--r);background:var(--pn);padding:6px 8px 8px}
+.catbox>summary,.catgrp>summary{display:flex;justify-content:space-between;align-items:center;gap:8px;min-height:44px;padding:0 6px;cursor:pointer;font-weight:700}
+.catbox>summary{color:var(--ac)}.catbox>input{margin:2px 0 8px;min-height:42px}
+.catlist{display:grid;gap:2px;max-height:min(62dvh,calc(100dvh - 210px));overflow:auto;padding-right:2px}
+.catgrp{display:grid;gap:2px}.catgrp>summary i{font-weight:400}
+.catb{display:flex;justify-content:space-between;align-items:center;gap:8px;width:100%;min-height:42px;padding:0 12px;border:0;border-radius:var(--r);background:none;color:var(--mut);cursor:pointer;text-align:left}
+.catb span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.catb i,.catgrp>summary i{font-style:normal;font-size:.8rem;color:var(--mut)}
+.catb:hover{background:var(--bg);color:var(--tx)}
+.catb[aria-pressed=true]{background:var(--ac);color:#04201c;font-weight:700}.catb[aria-pressed=true] i{color:#04201c}
+.results{display:grid;gap:14px;min-width:0}.results>input{max-width:460px}.muted{margin:0;color:var(--mut);font-size:.9rem}
+@media(max-width:899px){.browse{grid-template-columns:1fr}.cats{position:static}.catlist{max-height:55dvh}}
+@media(max-width:600px){.grid.live{grid-template-columns:repeat(2,minmax(0,1fr))}.grid{gap:16px 10px}}

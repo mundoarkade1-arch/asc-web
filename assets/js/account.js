@@ -17,6 +17,6 @@ export function accountProblem(info, nowSec = Date.now() / 1000) {
   const exp = Number(u.exp_date) || 0;
   if (exp && exp < nowSec) return `Sua conta venceu em ${new Date(exp * 1000).toLocaleDateString('pt-BR')}. Renove com o provedor.`;
   const max = Number(u.max_connections) || 0, act = Number(u.active_cons) || 0;
-  if (max && act >= max) return `Limite de telas: ${act} de ${max} em uso agora. Feche o canal em outro aparelho e tente de novo.`;
+  if (max && act >= max) return `Limite de telas: ${act} de ${max} em uso agora. Se você não está assistindo em outro aparelho, espere uns 10 segundos: o provedor demora a liberar o canal anterior. Senão, feche o outro aparelho.`;
   return '';
 }
