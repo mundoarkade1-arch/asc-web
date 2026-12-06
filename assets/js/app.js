@@ -21,8 +21,31 @@ const sig = (ms) => (typeof AbortSignal !== 'undefined' && AbortSignal.timeout ?
 const FO = (ms = 120000) => ({ referrerPolicy: 'no-referrer', credentials: 'omit', signal: sig(ms) });   // Xtream com lista grande demora
 const LIST_TIMEOUT = 15 * 60 * 1000;   // baixar lista M3U grande (dezenas/centenas de MB)
 let fails = 0, lockUntil = 0;
-const kindOf = (c) => /\/movie\/|\.(mp4|mkv|avi)(\?|$)/i.test(c.url) || /filme|movie|vod|cinema/i.test(c.group) ? 'movie'
-  : /\/series\/|s[eé]rie|novela/i.test(c.group + c.url) ? 'series' : 'live';
+const SE = /^(.*?)[\s._-]*[Ss](\d{1,2})[\s._-]*[Ee](\d{1,3})\b/;   // "Nome S01E02"
+const kindOf = (c) => {
+  const g = String(c.group).toLowerCase(), u = c.url;
+  if (/\/series\//i.test(u) || SE.test(c.name)) return 'series';
+  if (/\/movie\//i.test(u)) return 'movie';
+  if (/24h|canais|ao vivo/.test(g)) return 'live';
+  if (/s[eé]rie|novela|dorama|anime|temporada/.test(g)) return 'series';
+  if (/\.(mp4|mkv|avi|mov|wmv)(\?|$)/i.test(u) || /filme|movie|vod|cinema|lan[cç]amento/.test(g)) return 'movie';
+  return 'live';
+};
+const catOf = (g) => { const p = String(g || '').split(/\s*[|»>/]\s*/).map((x) => x.trim()).filter(Boolean); return (p.length > 1 ? p.slice(1).join(' · ') : p[0] || 'Geral').slice(0, 60); };
+/* Episódios soltos ("Nome S01E02") viram uma série só, com os episódios dentro. */
+function groupSeries(list) {
+  const by = new Map(), out = [];
+  for (const c of list) {
+    const m = SE.exec(c.name);
+    if (!m) { out.push(c); continue; }
+    const title = m[1].trim().replace(/[-–:|]+$/, '').trim() || c.name, k = title.toLowerCase();
+    let g = by.get(k);
+    if (!g) { g = { kind: 'series', name: nm(title), logo: c.logo, group: c.group, cat: c.cat, eps: [] }; by.set(k, g); out.push(g); }
+    g.eps.push({ s: +m[2], e: +m[3], url: c.url, title: c.name }); if (!g.logo && c.logo) g.logo = c.logo;
+  }
+  for (const g of by.values()) g.eps.sort((x, y) => x.s - y.s || x.e - y.e);
+  return out;
+}
 
 /* ---------- acesso à lista ---------- */
 const netErr = () => new Error('Não foi possível conectar. Confira o endereço. O servidor pode estar offline ou recusar conexões do site. Se a lista for um arquivo, tente carregá-lo como arquivo M3U.');
@@ -32,18 +55,21 @@ async function loadXtream({ base, u, p }) {
     .then((r) => { if (!r.ok) throw 0; return r.json(); }).catch(() => { throw netErr(); });
   const info = await q('');
   if (info?.user_info?.auth != 1) throw new Error('Usuário ou senha incorretos, ou conta inativa.');
-  const [L, M, S] = await Promise.all([q('get_live_streams'), q('get_vod_streams'), q('get_series')]);
-  const eu = encodeURIComponent(u), ep = encodeURIComponent(p), arr = (x) => (Array.isArray(x) ? x : []);
+  const arr = (x) => (Array.isArray(x) ? x : []), opt = (a) => q(a).catch(() => []);
+  const [L, M, S, CL, CM, CS] = await Promise.all([q('get_live_streams'), q('get_vod_streams'), q('get_series'), opt('get_live_categories'), opt('get_vod_categories'), opt('get_series_categories')]);
+  const eu = encodeURIComponent(u), ep = encodeURIComponent(p), names = (a) => new Map(arr(a).map((x) => [String(x.category_id), x.category_name]));
+  const cl = names(CL), cm = names(CM), cs = names(CS);
   ST.api = { base, u, p, q };
   return {
-    live: arr(L).map((x) => ({ kind: 'live', name: nm(x.name), logo: x.stream_icon, url: `${base}/live/${eu}/${ep}/${x.stream_id}.m3u8` })),
-    movie: arr(M).map((x) => ({ kind: 'movie', name: nm(x.name), logo: x.stream_icon, url: `${base}/movie/${eu}/${ep}/${x.stream_id}.${x.container_extension || 'mp4'}` })),
-    series: arr(S).map((x) => ({ kind: 'series', name: nm(x.name), logo: x.cover, sid: x.series_id })),
+    live: arr(L).map((x) => ({ kind: 'live', name: nm(x.name), logo: x.stream_icon, cat: catOf(cl.get(String(x.category_id))), url: `${base}/live/${eu}/${ep}/${x.stream_id}.m3u8` })),
+    movie: arr(M).map((x) => ({ kind: 'movie', name: nm(x.name), logo: x.stream_icon, cat: catOf(cm.get(String(x.category_id))), url: `${base}/movie/${eu}/${ep}/${x.stream_id}.${x.container_extension || 'mp4'}` })),
+    series: arr(S).map((x) => ({ kind: 'series', name: nm(x.name), logo: x.cover, cat: catOf(cs.get(String(x.category_id))), sid: x.series_id })),
   };
 }
 function sortKinds(list) {
   const out = { live: [], movie: [], series: [] };
-  for (const c of list) { c.name = nm(c.name); c.kind = c.kind || kindOf(c); out[c.kind].push(c); }
+  for (const c of list) { c.name = nm(c.name); c.kind = c.kind || kindOf(c); c.cat = c.cat || catOf(c.group); out[c.kind].push(c); }
+  out.series = groupSeries(out.series);
   return out;
 }
 const loadM3U = (text) => sortKinds(parseM3U(text));
@@ -61,42 +87,55 @@ const art = (c) => {
   if (isImg(c.logo)) { const i = new Image(); i.alt = ''; i.loading = 'lazy'; i.referrerPolicy = 'no-referrer'; i.onerror = () => i.remove(); i.src = imgSrc(c.logo); d.append(i); }
   return d;
 };
-const card = (c) => h('button', { class: 'cardb ' + c.kind, type: 'button', onclick: () => open(c) }, art(c), h('b', {}, c.name));
+const card = (c) => h('button', { class: 'cardb ' + c.kind, type: 'button', onclick: () => open(c) }, art(c), h('b', {}, c.name), c.cat && c.kind !== 'live' ? h('small', {}, c.cat) : '');
+const withImg = (a) => a.filter((c) => isImg(c.logo));
+const spread = (a, n) => (a.length <= n ? a : Array.from({ length: n }, (_, i) => a[Math.floor((i * a.length) / n)]));
 const row = (k) => {
   const a = ST.items[k]; if (!a.length) return '';
-  return h('section', {}, h('div', { class: 'rowh' }, h('h2', {}, KIND[k]), h('button', { class: 'link', type: 'button', onclick: () => go(k) }, 'Ver tudo')),
-    h('div', { class: 'rail' }, ...a.slice(0, 24).map(card)));
+  const shown = [...withImg(a).slice(0, 24), ...a.filter((c) => !isImg(c.logo))].slice(0, 24);
+  return h('section', {}, h('div', { class: 'rowh' }, h('h2', {}, KIND[k]), h('button', { class: 'link', type: 'button', onclick: () => go(k) }, 'Ver tudo')), h('div', { class: 'rail' }, ...shown.map(card)));
 };
+let heroTimer = 0;
 function hero() {
-  const f = [...ST.items.movie, ...ST.items.series, ...ST.items.live].filter((c) => isImg(c.logo)).slice(0, 6);
+  clearInterval(heroTimer);
+  const m = spread(withImg(ST.items.movie), 4), s = spread(withImg(ST.items.series), 4), f = [];
+  for (let i = 0; i < 4; i++) { if (m[i]) f.push(m[i]); if (s[i]) f.push(s[i]); }   // só filmes e séries
   if (!f.length) return '';
-  const rail = h('div', { class: 'slides', tabindex: '0', 'aria-label': 'Indicações' }, ...f.map((c) => {
+  const rail = h('div', { class: 'slides', tabindex: '0', 'aria-label': 'Filmes e séries em destaque' }, ...f.map((c) => {
     const bg = h('div', { class: 'bg' }); bg.style.backgroundImage = `url(${JSON.stringify(imgSrc(c.logo))})`;
-    return h('article', { class: 'slide' }, bg, h('div', { class: 'info glass' }, h('span', { class: 'kind' }, KIND[c.kind]), h('h2', {}, c.name),
-      h('button', { class: 'btn', type: 'button', onclick: () => open(c) }, c.sid ? 'Ver episódios' : 'Assistir')));
+    const p = new Image(); p.className = 'pst'; p.alt = ''; p.referrerPolicy = 'no-referrer'; p.src = imgSrc(c.logo);
+    return h('article', { class: 'slide' }, bg, h('div', { class: 'sc' }, h('span', { class: 'kind' }, KIND[c.kind]), h('h2', {}, c.name), c.cat ? h('p', { class: 'cat' }, c.cat) : '',
+      h('button', { class: 'btn', type: 'button', onclick: () => open(c) }, c.kind === 'series' ? 'Ver episódios' : 'Assistir')), p);
   }));
-  const n = h('span', {}, `1 de ${f.length}`);
-  const mv = (d) => () => rail.scrollBy({ left: d * rail.clientWidth, behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' });
-  rail.addEventListener('scroll', () => { n.textContent = `${Math.round(rail.scrollLeft / rail.clientWidth) + 1} de ${f.length}`; });
-  return h('section', { class: 'hero' }, rail, h('div', { class: 'hc glass' }, n,
-    h('button', { type: 'button', 'aria-label': 'Anterior', onclick: mv(-1) }, '‹'), h('button', { type: 'button', 'aria-label': 'Próxima', onclick: mv(1) }, '›')));
+  const n = h('span', {}, `1 de ${f.length}`), calm = matchMedia('(prefers-reduced-motion:reduce)').matches;
+  const at = () => Math.round(rail.scrollLeft / rail.clientWidth);
+  const to = (i) => rail.scrollTo({ left: ((i + f.length) % f.length) * rail.clientWidth, behavior: calm ? 'auto' : 'smooth' });
+  rail.addEventListener('scroll', () => { n.textContent = `${at() + 1} de ${f.length}`; });
+  let hold = false; for (const ev of ['pointerenter', 'focusin']) rail.addEventListener(ev, () => { hold = true; }); for (const ev of ['pointerleave', 'focusout']) rail.addEventListener(ev, () => { hold = false; });
+  if (!calm) heroTimer = setInterval(() => { if (!rail.isConnected) clearInterval(heroTimer); else if (!hold && !pl.open) to(at() + 1); }, 6500);
+  return h('section', { class: 'hero' }, rail, h('div', { class: 'hc glass' }, n, h('button', { type: 'button', 'aria-label': 'Anterior', onclick: () => to(at() - 1) }, '‹'), h('button', { type: 'button', 'aria-label': 'Próximo', onclick: () => to(at() + 1) }, '›')));
 }
 function skeleton() { $('#main').replaceChildren(h('div', { class: 'rail', role: 'status', 'aria-label': 'Carregando sua lista' }, ...Array.from({ length: 8 }, () => h('div', { class: 'skel' })))); }
 
 function go(tab) {
-  ST.tab = tab;
+  ST.tab = tab; clearInterval(heroTimer);
   document.querySelectorAll('#nav [data-tab]').forEach((b) => b.setAttribute('aria-current', b.dataset.tab === tab));
   const m = $('#main');
-  if (tab === 'home') return m.replaceChildren(hero(), row('live'), row('movie'), row('series'));
-  const all = ST.items[tab]; let q = '', n = 60;
+  if (tab === 'home') return m.replaceChildren(hero(), row('movie'), row('series'), row('live'));
+  const all = ST.items[tab]; let q = '', cat = '', n = 60;
+  const counts = new Map(); for (const c of all) counts.set(c.cat, (counts.get(c.cat) || 0) + 1);
+  const cats = [...counts].sort((a, b) => b[1] - a[1]).slice(0, 40);
   const grid = h('div', { class: 'grid ' + tab }), more = h('button', { class: 'btn ghost', type: 'button', hidden: '', onclick: () => { n += 60; fill(); } }, 'Mostrar mais');
+  const chips = h('div', { class: 'chips', role: 'group', 'aria-label': 'Categorias' });
+  const chip = (label, val) => { const b = h('button', { class: 'chip', type: 'button', 'aria-pressed': String(val === cat), onclick: () => { cat = val; n = 60; chips.querySelectorAll('.chip').forEach((x) => x.setAttribute('aria-pressed', String(x === b))); fill(); } }, label); return b; };
+  chips.append(chip(`Todos (${all.length.toLocaleString('pt-BR')})`, ''), ...cats.map(([c, k]) => chip(`${c} (${k.toLocaleString('pt-BR')})`, c)));
   const fill = () => {
-    const v = q ? all.filter((c) => (c._n ??= c.name.toLowerCase()).includes(q)) : all;
-    grid.replaceChildren(...(v.length ? v.slice(0, n).map(card) : [h('p', { class: 'empty' }, all.length ? 'Nada encontrado para essa busca.' : `Sua lista não tem itens em ${KIND[tab]}.`)]));
+    const v = all.filter((c) => (!cat || c.cat === cat) && (!q || (c._n ??= c.name.toLowerCase()).includes(q)));
+    grid.replaceChildren(...(v.length ? v.slice(0, n).map(card) : [h('p', { class: 'empty' }, all.length ? 'Nada encontrado. Troque a categoria ou a busca.' : `Sua lista não tem itens em ${KIND[tab]}.`)]));
     more.hidden = v.length <= n;
   };
   let t; const s = h('input', { type: 'search', placeholder: `Buscar em ${KIND[tab]}`, 'aria-label': `Buscar em ${KIND[tab]}`, oninput: (e) => { clearTimeout(t); t = setTimeout(() => { q = e.target.value.trim().toLowerCase(); n = 60; fill(); }, 150); } });
-  m.replaceChildren(h('h1', {}, KIND[tab]), h('div', { class: 'tools' }, s), grid, more); fill();
+  m.replaceChildren(h('h1', {}, KIND[tab]), h('div', { class: 'tools' }, s, all.length ? chips : ''), grid, more); fill();
 }
 
 /* ---------- reprodução ---------- */
@@ -111,14 +150,22 @@ video.addEventListener('playing', () => say(''));
 video.addEventListener('waiting', () => say('Carregando…'));
 pl.addEventListener('close', () => player.stop(video));
 $('#plx').onclick = () => pl.close();
+function showEps(c, list) {
+  const box = $('#epl'), seasons = new Map();
+  for (const e of list) (seasons.get(e.s) || seasons.set(e.s, []).get(e.s)).push(e);
+  box.replaceChildren(...(list.length ? [...seasons].flatMap(([s, eps]) => [h('h3', {}, `Temporada ${s}`), h('div', { class: 'eps' }, ...eps.map((e) =>
+    h('button', { type: 'button', onclick: () => { $('#ep').close(); play(`${c.name} · T${s} E${e.e}`, e.url); } }, `E${e.e} — ${e.title || 'Episódio'}`)))]) : [h('p', {}, 'Nenhum episódio disponível.')]));
+}
 async function open(c) {
-  if (!c.sid) return play(c.name, c.url);
-  const d = $('#ep'), box = $('#epl'); $('#ept').textContent = c.name; box.replaceChildren(h('p', { role: 'status' }, 'Carregando episódios…')); d.showModal();
+  if (!c.sid && !c.eps) return play(c.name, c.url);
+  const d = $('#ep'), box = $('#epl'); $('#ept').textContent = c.name; d.showModal();
+  if (c.eps) return showEps(c, c.eps);
+  box.replaceChildren(h('p', { role: 'status' }, 'Carregando episódios…'));
   try {
-    const { base, u, p, q } = ST.api, info = await q(`get_series_info&series_id=${c.sid}`), btns = [];
+    const { base, u, p, q } = ST.api, info = await q(`get_series_info&series_id=${c.sid}`), list = [];
     for (const [s, eps] of Object.entries(info.episodes || {})) for (const e of eps)
-      btns.push(h('button', { type: 'button', onclick: () => { d.close(); play(`${c.name} · T${s} E${e.episode_num}`, `${base}/series/${encodeURIComponent(u)}/${encodeURIComponent(p)}/${e.id}.${e.container_extension || 'mp4'}`); } }, `T${s} E${e.episode_num} — ${e.title || 'Episódio'}`));
-    box.replaceChildren(...(btns.length ? btns : [h('p', {}, 'Nenhum episódio disponível.')]));
+      list.push({ s: +s, e: +e.episode_num, title: e.title, url: `${base}/series/${encodeURIComponent(u)}/${encodeURIComponent(p)}/${e.id}.${e.container_extension || 'mp4'}` });
+    showEps(c, list);
   } catch { box.replaceChildren(h('p', { class: 'err' }, 'Não foi possível carregar os episódios. Tente de novo.')); }
 }
 $('#epx').onclick = () => $('#ep').close();

@@ -8,12 +8,15 @@ Player web para listas IPTV: TV ao vivo, filmes e séries. Site estático, sem b
 - O app não fornece canais.
 
 ## Abertura (splash)
-- Animação Lottie (`assets/anim/loading.json`) tocada em canvas por um player mínimo próprio (`assets/js/lottie-mini.js`, sem dependências nem CDN). A logo do app (símbolo `#lg`) substitui a peça do Lottie e a linha usa a cor da marca (`--ac`).
-- Sequência: queda e "corte" da linha (1 s) → logo assenta no centro (0,65 s) → nome da marca (0,45 s) → fade (0,4 s). Total ≈ 2,6 s.
-- Toca **toda vez que a página abre** e, ao terminar, aparece o login (ou o app, se houver sessão salva). Com `prefers-reduced-motion` mostra só a logo parada (~0,7 s). Se o JSON não carregar, mostra a logo parada e segue.
+- Toca o Lottie original (`assets/anim/loading.json`) com o lottie-web 5.12.2 "light" hospedado em `assets/vendor/` (sem CDN). As cores do arquivo são trocadas pela cor da marca em `assets/js/splash.js` (`recolor`); o movimento é o do arquivo.
+- Velocidade 1,8x (≈ 4,4 s). Quando termina, o overlay some e aparece o login (ou o app, se houver sessão salva). Toque ou tecla pula.
+- Toca toda vez que a página abre. Com `prefers-reduced-motion`, ou se o Lottie falhar, mostra só a logo por ~1 s e segue. Tempo limite de segurança: 9 s.
 - Não bloqueia o app: a sessão salva e a lista carregam em paralelo, por trás do overlay.
-- O player mínimo cobre só o que este arquivo usa (formas, traço, polígono, degradê, curvas bézier). Para trocar por outra animação mais complexa, use lottie-web (build light) ou dotLottie em `assets/vendor/` e ajuste `splash.js`.
-- Testes: `node --test tests/lottie-mini.test.mjs`.
+
+## Catálogo
+- Filmes, séries e TV ao vivo são separados pela lista Xtream ou, no M3U, por endereço (`/movie/`, `/series/`), arquivo de vídeo e nome do grupo. Episódios "Nome S01E02" viram uma série só, com temporadas.
+- Cada aba tem filtro por categoria (grupo da lista) e busca. O carrossel do início mostra só filmes e séries com capa.
+- Visual: Big Shoulders (títulos, hospedada em `assets/fonts/`) + fonte do sistema; fundo grafite, destaque turquesa da logo.
 
 ## Segurança e privacidade
 - **Cabeçalhos** (`_headers`, Cloudflare): CSP restritiva, sem iframe (clickjacking), `nosniff`, sem referrer, HSTS. A mesma CSP vai em `<meta>` como reserva (sem `frame-ancestors`).
@@ -28,7 +31,7 @@ Player web para listas IPTV: TV ao vivo, filmes e séries. Site estático, sem b
 - Respostas que não são vídeo/áudio/imagem saem como `text/plain` com CSP `sandbox`. Playlists HLS (.m3u8) têm segmentos e chaves reescritos para continuar no proxy; redirecionamentos voltam ao proxy.
 - **Privacidade e custo:** usuário e senha do servidor IPTV e o vídeo passam pelo seu Cloudflare (a função não registra nada). Isso consome a cota de requisições do plano. Recomenda-se uma regra de rate limiting para `/proxy` no painel do Cloudflare, pois quem forjar o cabeçalho (fora de um navegador) poderia usar o proxy.
 - Localmente, rode `npx wrangler dev` (com a variável `ASC_ALLOW_PRIVATE=1` para acessar servidores em 127.0.0.1). Hospedagens sem Workers/Pages Functions (ex.: GitHub Pages) não terão o proxy.
-- Testes: `node --test tests/lottie-mini.test.mjs tests/proxy.test.mjs tests/worker.test.mjs`.
+- Testes: `node --test tests/*.mjs`.
 
 ## Listas grandes
 - M3U por arquivo ou endereço é lido em streaming (`parseM3UStream` em `assets/js/m3u.js`); o botão mostra o progresso. Sem limite de MB; o teto é de 500 mil itens (aviso na tela se passar).
