@@ -8,9 +8,10 @@ const load = (name) => (cache[name] ??= new Promise((res, rej) => {
   document.head.append(s);
 }));
 const DIRECT = new Set(['mp4', 'm4v', 'webm', 'mkv', 'mov', 'avi', 'ogv', 'mp3', 'm4a', 'aac', 'ogg', 'opus', 'flv', 'mpg', 'mpeg', 'wmv', '3gp']);
-let inst = null, onVideoError = null;
+let inst = null, onVideoError = null, sid = 0;   // sid muda a cada stop(): respostas atrasadas de uma tentativa antiga são ignoradas
 
 export function stop(video) {
+  sid++;
   if (inst) { try { inst.destroy(); } catch { /* ok */ } inst = null; }
   if (onVideoError) { video.removeEventListener('error', onVideoError); onVideoError = null; }
   video.removeAttribute('src');
@@ -21,6 +22,7 @@ export function stop(video) {
  *  kind: 'live' | 'movie' | 'series' (muda a ordem quando o endereço não tem extensão). onError(erro) só é chamado se todos falharem. */
 export async function play(video, url, onError, kind = 'live') {
   stop(video);
+  const my = sid, alive = () => my === sid;
   let path = ''; try { path = new URL(url).pathname.toLowerCase(); } catch { /* ok */ }
   const ext = (path.match(/\.([a-z0-9]+)$/) || [])[1] || '';
   const live = kind === 'live';
@@ -29,6 +31,7 @@ export async function play(video, url, onError, kind = 'live') {
   let i = -1, last = null;
 
   const next = (err) => {
+    if (!alive()) return;
     last = err || last;
     if (inst) { try { inst.destroy(); } catch { /* ok */ } inst = null; }
     if (onVideoError) { video.removeEventListener('error', onVideoError); onVideoError = null; }
@@ -42,11 +45,16 @@ export async function play(video, url, onError, kind = 'live') {
       video.src = viaProxy(url);
     } else if (step === 'hls') {
       await load('hls');
+      if (!alive()) return;
       const H = window.Hls;
       if (H?.isSupported()) {
-        inst = new H({ enableWorker: true, lowLatencyMode: false });
-        inst.on(H.Events.ERROR, (_, d) => { if (d.fatal) next(d); });
-        inst.loadSource(viaProxy(url)); inst.attachMedia(video);
+        const mine = new H({ enableWorker: true, lowLatencyMode: false }); inst = mine;
+        let fixed = false;
+        mine.on(H.Events.ERROR, (_, d) => {
+          if (inst !== mine || !d.fatal) return;   // evento de uma tentativa já encerrada, ou erro que o hls.js resolve sozinho
+          if (d.type === H.ErrorTypes.MEDIA_ERROR && !fixed) { fixed = true; mine.recoverMediaError(); } else next(d);
+        });
+        mine.loadSource(viaProxy(url)); mine.attachMedia(video);
       } else if (video.canPlayType('application/vnd.apple.mpegurl')) {   // iPhone/Safari
         onVideoError = () => next(video.error);
         video.addEventListener('error', onVideoError);
@@ -54,12 +62,13 @@ export async function play(video, url, onError, kind = 'live') {
       } else throw new Error('unsupported');
     } else {
       await load('ts');
+      if (!alive()) return;
       const M = window.mpegts;
       if (!M?.isSupported()) throw new Error('unsupported');
-      inst = M.createPlayer({ type: 'mpegts', isLive: live, url: viaProxy(tsUrl) }, { enableWorker: false, liveBufferLatencyChasing: live });
-      inst.attachMediaElement(video);
-      inst.on(M.Events.ERROR, (t, d) => next(d));
-      inst.load();
+      const mine = M.createPlayer({ type: 'mpegts', isLive: live, url: viaProxy(tsUrl) }, { enableWorker: false, liveBufferLatencyChasing: live }); inst = mine;
+      mine.attachMediaElement(video);
+      mine.on(M.Events.ERROR, (t, d) => { if (inst === mine) next(d); });
+      mine.load();
     }
     video.play().catch(() => {});
   };

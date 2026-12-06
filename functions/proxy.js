@@ -12,6 +12,8 @@ const SEC = {
 const reply = (body, status, extra = {}) => new Response(body, { status, headers: { ...SEC, 'cache-control': 'no-store', 'content-type': 'text/plain; charset=utf-8', ...(status >= 400 ? { 'x-asc-error': '1' } : {}), ...extra } });   // x-asc-error: erro do próprio proxy (não do servidor IPTV)
 const MEDIA_EXT = /\.(ts|m4s|mp4|m4v|mkv|avi|mov|webm|aac|mp3|m4a|flv|mpe?g|3gp|wmv|ogg|opus)$/i;
 const MEDIA_CT = /^(video|audio)\/|^(application|binary)\/octet-stream$|^application\/(mp4|mpegurl|x-mpegurl|x-matroska)$/;
+const VLC_UA = 'VLC/3.0.21 LibVLC/3.0.21';
+const RETRY_UA = new Set([401, 403, 461]);
 const wrap = (u) => '/proxy?u=' + encodeURIComponent(u);
 
 export function blockedHost(host) {
@@ -44,8 +46,19 @@ export async function onRequest({ request, env }) {
 
   const headers = new Headers();
   for (const k of ['range', 'user-agent', 'accept', 'accept-language']) { const v = request.headers.get(k); if (v) headers.set(k, v); }
+  const dest0 = request.headers.get('sec-fetch-dest');
+  const go = (h) => fetch(target.href, { method: request.method, headers: h, redirect: 'manual', ...(dest0 === 'image' ? { cf: { cacheEverything: true, cacheTtl: 86400 } } : {}) });   // capas/logos ficam em cache do Cloudflare
   let up;
-  try { up = await fetch(target.href, { method: request.method, headers, redirect: 'manual' }); } catch { return reply('Servidor de origem indisponível', 502); }
+  try { up = await go(headers); } catch { return reply('Servidor de origem indisponível', 502); }
+  /* Muitos painéis IPTV recusam (401/403/461) quem não se identifica como player. Uma única segunda tentativa como VLC;
+     se também falhar, vale a resposta original. */
+  if (RETRY_UA.has(up.status) && !/vlc/i.test(headers.get('user-agent') || '')) {
+    const h2 = new Headers(headers); h2.set('user-agent', VLC_UA);
+    try {
+      const r2 = await go(h2);
+      if (r2.status < 400) { try { await up.body?.cancel(); } catch { /* ok */ } up = r2; } else { try { await r2.body?.cancel(); } catch { /* ok */ } }
+    } catch { /* fica com a resposta original */ }
+  }
 
   const loc = up.headers.get('location');
   if (up.status >= 300 && up.status < 400 && loc) {

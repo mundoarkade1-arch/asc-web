@@ -12,3 +12,8 @@ test('demais caminhos vão para os arquivos estáticos', async () => {
   assert.equal(await (await worker.fetch(new Request('https://s.test/'), env)).text(), 'asset:/');
   assert.equal(await (await worker.fetch(new Request('https://s.test/assets/js/app.js'), env)).text(), 'asset:/assets/js/app.js');
 });
+test('arquivos internos (worker, funções, testes, configuração) dão 404', async () => {
+  for (const p of ['/worker.js', '/functions/proxy.js', '/tests/proxy.test.mjs', '/wrangler.jsonc', '/README.md', '/.assetsignore'])
+    assert.equal((await worker.fetch(new Request('https://s.test' + p), env)).status, 404, p);
+  assert.equal((await worker.fetch(new Request('https://s.test/assets/js/functions.js'), env)).status, 200);
+});

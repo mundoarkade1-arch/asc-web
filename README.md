@@ -26,7 +26,7 @@ Player web para listas IPTV: TV ao vivo, filmes e séries. Site estático, sem b
 - Não há analytics, cookies nem anúncios.
 
 ## Proxy para servidores http
-- **Hospedagem: Cloudflare Worker com arquivos estáticos** (`wrangler.jsonc` + `worker.js`; `.assetsignore` impede que código do Worker vire arquivo público). O deploy é o padrão do Workers Builds (`npx wrangler deploy`), sem build command. A pasta `functions/` serve de módulo para o Worker e também funciona em Cloudflare Pages.
+- **Hospedagem: Cloudflare Worker com arquivos estáticos** (`wrangler.jsonc` + `worker.js`; `.assetsignore` impede que código do Worker vire arquivo público; como reserva, o próprio `worker.js` responde 404 para `/worker.js`, `/functions/*`, `/tests/*`, `/wrangler.jsonc` e `/README.md`). O deploy é o padrão do Workers Builds (`npx wrangler deploy`), sem build command. A pasta `functions/` serve de módulo para o Worker e também funciona em Cloudflare Pages.
 - Só GET/HEAD e só chamadas do próprio site (cabeçalho `Sec-Fetch-Site: same-origin`; navegadores muito antigos, como Safari < 16.4, não funcionam com servidores http). Recusa endereços locais/privados e URLs com usuário:senha embutido.
 - Respostas que não são vídeo/áudio/imagem saem como `text/plain` com CSP `sandbox`. Playlists HLS (.m3u8) têm segmentos e chaves reescritos para continuar no proxy; redirecionamentos voltam ao proxy.
 - **Privacidade e custo:** usuário e senha do servidor IPTV e o vídeo passam pelo seu Cloudflare (a função não registra nada). Isso consome a cota de requisições do plano. Recomenda-se uma regra de rate limiting para `/proxy` no painel do Cloudflare, pois quem forjar o cabeçalho (fora de um navegador) poderia usar o proxy.
@@ -43,3 +43,14 @@ Player web para listas IPTV: TV ao vivo, filmes e séries. Site estático, sem b
 - O player tenta, em ordem, os métodos certos para o endereço e passa ao próximo se um falhar: `.mp4/.mkv/.avi…` direto no `<video>`; `.m3u8` por hls.js (depois `.ts`); `.ts` ou endereço sem extensão por mpegts.js (depois HLS).
 - O proxy repassa como mídia o que o servidor IPTV entrega com tipo errado (`binary/octet-stream`, `text/html` em `.mkv`), sem liberar HTML comum.
 - Se o navegador não tem o codec (HEVC, áudio AC3/DTS em `.mkv`), aparece uma mensagem explicando. Isso é limite do navegador, não da lista.
+
+## Quando o canal dá erro 403 (provedor recusou)
+O player descobre o motivo real antes de mostrar a mensagem:
+- **Conta (Xtream):** consulta `user_info` e diz se a conta venceu, foi desativada ou estourou o limite de telas (`active_cons` x `max_connections`).
+- **Formato:** o canal ao vivo usa `.m3u8` se a conta libera `m3u8`; se só libera `ts`, usa `.ts` (`allowed_output_formats`, em `assets/js/account.js`). Se o `.m3u8` falhar, o teste também olha o `.ts`.
+- **Identificação (proxy):** se o provedor responde 401/403/461, o proxy tenta **uma vez** de novo identificando-se como VLC. Se também falhar, repassa o erro original.
+- **Bloqueio do Cloudflare:** se a conta está em dia e mesmo assim o provedor recusa, ele provavelmente bloqueia os servidores do Cloudflare. Soluções: entrar com o endereço `https://` do provedor (vai direto do navegador, sem proxy) ou usar o app nativo (TX9/celular).
+- **Portas:** o Worker acessa portas como 8080 ou 25461 em servidores fora do Cloudflare (flag `allow_custom_ports`, padrão na data de compatibilidade usada). Se o provedor estiver atrás do Cloudflare, só valem as portas que o Cloudflare aceita.
+- **Código 4 do navegador** não significa mais "codec" automaticamente: o navegador usa o mesmo código quando o servidor responde erro HTTP. O diagnóstico confere o servidor primeiro.
+- **Troca de canal rápida:** respostas atrasadas de uma tentativa antiga são ignoradas (`player.js`), e erros fatais de mídia do hls.js ganham uma recuperação antes de passar ao próximo método.
+- Logos e capas passam pelo cache do Cloudflare (24 h).

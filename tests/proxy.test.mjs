@@ -18,6 +18,8 @@ before(async () => {
     else if (u.pathname === '/seg1.ts') { r.setHeader('content-type', 'binary/octet-stream'); r.end('TSDATA'); }
     else if (u.pathname === '/film.mkv') { r.setHeader('content-type', 'text/html'); r.end('MKVDATA'); }
     else if (u.pathname === '/evil.html') { r.setHeader('content-type', 'text/html'); r.end('<script>alert(1)</script>'); }
+    else if (u.pathname === '/ua') { if (/VLC/.test(q.headers['user-agent'] || '')) r.end('ok'); else { r.statusCode = 403; r.end('no'); } }
+    else if (u.pathname === '/sempre403') { r.statusCode = 403; r.end('no'); }
     else { r.statusCode = 404; r.end('x'); }
   });
   await new Promise((r) => srv.listen(0, '127.0.0.1', r)); base = `http://127.0.0.1:${srv.address().port}`;
@@ -84,4 +86,13 @@ test('mídia com tipo errado do servidor (binary/octet-stream, text/html em .mkv
 test('erros do próprio proxy levam x-asc-error; erro do servidor IPTV não', async () => {
   assert.equal((await call(base + '/api', { headers: {} })).headers.get('x-asc-error'), '1');
   assert.equal((await call(base + '/nao-existe')).headers.get('x-asc-error'), null);
+});
+
+test('403 do provedor: tenta uma vez como VLC e, se funcionar, devolve o conteúdo', async () => {
+  const r = await call(base + '/ua', { headers: { 'sec-fetch-site': 'same-origin', 'user-agent': 'Mozilla/5.0 Chrome/120' } });
+  assert.equal(r.status, 200); assert.equal(await r.text(), 'ok');
+});
+test('403 que continua 403 depois da segunda tentativa é repassado como 403', async () => {
+  const r = await call(base + '/sempre403', { headers: { 'sec-fetch-site': 'same-origin', 'user-agent': 'Mozilla/5.0 Chrome/120' } });
+  assert.equal(r.status, 403); assert.equal(r.headers.get('x-asc-error'), null);
 });

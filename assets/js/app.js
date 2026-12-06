@@ -3,6 +3,7 @@ import { idbGet, idbSet } from './storage.js';
 import * as player from './player.js';
 import { runSplash } from './splash.js';
 import { viaProxy } from './proxy.js';
+import { liveExt, accountProblem } from './account.js';
 
 const $ = (s) => document.querySelector(s);
 const h = (t, a = {}, ...k) => {
@@ -55,13 +56,14 @@ async function loadXtream({ base, u, p }) {
     .then((r) => { if (!r.ok) throw 0; return r.json(); }).catch(() => { throw netErr(); });
   const info = await q('');
   if (info?.user_info?.auth != 1) throw new Error('Usuário ou senha incorretos, ou conta inativa.');
+  const ext = liveExt(info);   // m3u8 ou ts, conforme os formatos liberados na conta
   const arr = (x) => (Array.isArray(x) ? x : []), opt = (a) => q(a).catch(() => []);
   const [L, M, S, CL, CM, CS] = await Promise.all([q('get_live_streams'), q('get_vod_streams'), q('get_series'), opt('get_live_categories'), opt('get_vod_categories'), opt('get_series_categories')]);
   const eu = encodeURIComponent(u), ep = encodeURIComponent(p), names = (a) => new Map(arr(a).map((x) => [String(x.category_id), x.category_name]));
   const cl = names(CL), cm = names(CM), cs = names(CS);
   ST.api = { base, u, p, q };
   return {
-    live: arr(L).map((x) => ({ kind: 'live', name: nm(x.name), logo: x.stream_icon, cat: catOf(cl.get(String(x.category_id))), url: `${base}/live/${eu}/${ep}/${x.stream_id}.m3u8` })),
+    live: arr(L).map((x) => ({ kind: 'live', name: nm(x.name), logo: x.stream_icon, cat: catOf(cl.get(String(x.category_id))), url: `${base}/live/${eu}/${ep}/${x.stream_id}.${ext}` })),
     movie: arr(M).map((x) => ({ kind: 'movie', name: nm(x.name), logo: x.stream_icon, cat: catOf(cm.get(String(x.category_id))), url: `${base}/movie/${eu}/${ep}/${x.stream_id}.${x.container_extension || 'mp4'}` })),
     series: arr(S).map((x) => ({ kind: 'series', name: nm(x.name), logo: x.cover, cat: catOf(cs.get(String(x.category_id))), sid: x.series_id })),
   };
@@ -143,25 +145,47 @@ const pl = $('#pl'), ov = $('#ov'), video = $('#video');
 const say = (t, e = false) => { ov.textContent = t; ov.classList.toggle('e', e); };
 const CODEC = 'O navegador não consegue tocar este formato ou codec (comum em .mkv/.avi com áudio AC3/DTS ou vídeo HEVC/H.265, que é o caso de muitos canais 4K). Tente outro item ou outro navegador.';
 /* Quando nada toca, pergunta ao servidor (pelo proxy) o que acontece e explica o motivo real. */
-async function diagnose(url, title, err) {
-  if (err?.code === 4 || err?.name === 'NotSupportedError') return CODEC;
-  const viaP = /^http:\/\//i.test(url), ac = new AbortController(), timer = setTimeout(() => ac.abort(), 12000);
+async function probe(url) {
+  const ac = new AbortController(), timer = setTimeout(() => ac.abort(), 12000);
   try {
     const r = await fetch(viaProxy(url), { headers: { Range: 'bytes=0-1' }, credentials: 'omit', referrerPolicy: 'no-referrer', signal: ac.signal });
-    const ours = r.headers.get('x-asc-error') === '1', ct = (r.headers.get('content-type') || '').split(';')[0], st = r.status;
-    const txt = st >= 400 ? (await r.text()).slice(0, 80) : ''; try { await r.body?.cancel(); } catch { /* ok */ }
-    if (viaP && !ours && !(r.headers.get('content-security-policy') || '').includes('sandbox')) return 'Este endereço é http:// e o site não tem o proxy (Cloudflare Worker). Sem ele o navegador bloqueia o canal. Hospedagens como o GitHub Pages não têm proxy.';
+    const st = r.status, out = {
+      st, ours: r.headers.get('x-asc-error') === '1', ct: (r.headers.get('content-type') || '').split(';')[0],
+      sandbox: (r.headers.get('content-security-policy') || '').includes('sandbox'), txt: st >= 400 ? (await r.text()).slice(0, 80) : '',
+    };
+    try { await r.body?.cancel(); } catch { /* ok */ }
+    return out;
+  } finally { clearTimeout(timer); }
+}
+/* Em recusa 401/403, consulta a conta (Xtream) para saber se venceu, se foi desativada ou se estourou o limite de telas. */
+async function accountWhy() {
+  if (!ST.api) return '';
+  try { return accountProblem(await ST.api.q('')); } catch { return ''; }
+}
+async function diagnose(url, title, err) {
+  const codec = err?.code === 4 || err?.name === 'NotSupportedError';   // atenção: o navegador também usa o código 4 quando o servidor responde erro HTTP
+  const viaP = /^http:\/\//i.test(url), alt = url.replace(/\.m3u8?(\?.*)?$/i, '.ts$1');
+  try {
+    let r = await probe(url);
+    if (r.st >= 400 && alt !== url) { const r2 = await probe(alt).catch(() => null); if (r2 && r2.st < 400) r = r2; }   // canal ao vivo: o .ts pode estar liberado quando o .m3u8 não
+    const { st, ours, ct, sandbox, txt } = r;
+    if (viaP && !ours && !sandbox) return 'Este endereço é http:// e o site não tem o proxy (Cloudflare Worker). Sem ele o navegador bloqueia o canal. Hospedagens como o GitHub Pages não têm proxy.';
     if (ours && st === 403) return `O proxy recusou a chamada (${txt}). Atualize a página (Ctrl+F5) ou tente outro navegador.`;
     if (ours && st === 502) return 'O proxy do site não conseguiu falar com o servidor do canal. Ele pode estar offline ou bloquear os servidores do Cloudflare (comum em provedores IPTV).';
-    if (st === 401 || st === 403) return `O provedor recusou o acesso (HTTP ${st}). Pode ser conta vencida, limite de telas ou bloqueio dos servidores do Cloudflare.`;
+    if (st === 401 || st === 403) {
+      return (await accountWhy())
+        || (viaP ? `O provedor recusou o acesso (HTTP ${st}) quando o site pediu pelo proxy. A conta parece em dia e sem excesso de telas, então o provedor deve bloquear os servidores do Cloudflare. Se ele tiver endereço https://, entre com esse endereço. Ou use o app ASC no TX9 ou no celular.`
+          : `O provedor recusou o acesso (HTTP ${st}). A conta parece em dia. Pergunte ao provedor se este canal e este formato estão liberados.`);
+    }
     if (st === 404) return 'O provedor não encontrou este canal (HTTP 404). A lista pode estar desatualizada.';
     if (st >= 400) return `O provedor respondeu HTTP ${st}${txt ? ' — ' + txt : ''}.`;
+    if (codec) return CODEC;
     return `O servidor respondeu (HTTP ${st}, ${ct || 'sem tipo'}), mas o navegador não conseguiu tocar. ${/4k|hevc|h\.?265/i.test(title) ? 'Canais 4K costumam usar HEVC/H.265, que muitos navegadores não decodificam.' : 'O formato ou codec pode não ser suportado.'}`;
   } catch (e) {
     return e?.name === 'AbortError' ? 'O servidor do canal demorou demais para responder (mais de 12 s). Provavelmente está fora do ar.'
       : viaP ? 'Não foi possível falar com o proxy do site. Confira a conexão e se o site está publicado no Cloudflare Workers.'
       : 'O servidor do canal bloqueia acesso de sites (CORS) ou está offline.';
-  } finally { clearTimeout(timer); }
+  }
 }
 function play(title, url, kind) {
   $('#plt').textContent = title; say('Carregando…'); pl.showModal();
@@ -186,7 +210,7 @@ async function open(c) {
   try {
     const { base, u, p, q } = ST.api, info = await q(`get_series_info&series_id=${c.sid}`), list = [];
     for (const [s, eps] of Object.entries(info.episodes || {})) for (const e of eps)
-      list.push({ s: +s, e: +e.episode_num, title: e.title, url: `${base}/series/${encodeURIComponent(u)}/${encodeURIComponent(p)}/${e.id}.${e.container_extension || 'mp4'}` });
+      list.push({ s: +(e.season || s), e: +e.episode_num, title: e.title, url: `${base}/series/${encodeURIComponent(u)}/${encodeURIComponent(p)}/${e.id}.${e.container_extension || 'mp4'}` });
     showEps(c, list);
   } catch { box.replaceChildren(h('p', { class: 'err' }, 'Não foi possível carregar os episódios. Tente de novo.')); }
 }
