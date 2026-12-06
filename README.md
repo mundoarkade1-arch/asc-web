@@ -23,8 +23,9 @@ Player web para listas IPTV: TV ao vivo, filmes e séries. Site estático, sem b
 - Não há analytics, cookies nem anúncios.
 
 ## Proxy para servidores http
+- **Hospedagem: Cloudflare Worker com arquivos estáticos** (`wrangler.jsonc` + `worker.js`; `.assetsignore` impede que código do Worker vire arquivo público). O deploy é o padrão do Workers Builds (`npx wrangler deploy`), sem build command. A pasta `functions/` serve de módulo para o Worker e também funciona em Cloudflare Pages.
 - Só GET/HEAD e só chamadas do próprio site (cabeçalho `Sec-Fetch-Site: same-origin`; navegadores muito antigos, como Safari < 16.4, não funcionam com servidores http). Recusa endereços locais/privados e URLs com usuário:senha embutido.
 - Respostas que não são vídeo/áudio/imagem saem como `text/plain` com CSP `sandbox`. Playlists HLS (.m3u8) têm segmentos e chaves reescritos para continuar no proxy; redirecionamentos voltam ao proxy.
 - **Privacidade e custo:** usuário e senha do servidor IPTV e o vídeo passam pelo seu Cloudflare (a função não registra nada). Isso consome a cota de requisições do plano. Recomenda-se uma regra de rate limiting para `/proxy` no painel do Cloudflare, pois quem forjar o cabeçalho (fora de um navegador) poderia usar o proxy.
-- Localmente, a função precisa de `wrangler pages dev` (com a variável `ASC_ALLOW_PRIVATE=1` para acessar servidores em 127.0.0.1). Hospedagens sem Pages Functions não terão o proxy.
-- Testes: `node --test tests/lottie-mini.test.mjs tests/proxy.test.mjs`.
+- Localmente, rode `npx wrangler dev` (com a variável `ASC_ALLOW_PRIVATE=1` para acessar servidores em 127.0.0.1). Hospedagens sem Workers/Pages Functions (ex.: GitHub Pages) não terão o proxy.
+- Testes: `node --test tests/lottie-mini.test.mjs tests/proxy.test.mjs tests/worker.test.mjs`.
