@@ -157,11 +157,19 @@ $('#form').addEventListener('submit', async (e) => {
 
 /* ---------- abertura ---------- */
 (async () => {
-  const sess = await idbGet('session');
-  const sp = $('#splash'), seen = sessionStorage.getItem('asc-splash');
-  await new Promise((r) => setTimeout(r, seen ? 0 : matchMedia('(prefers-reduced-motion:reduce)').matches ? 400 : 3600));
+  const sess = await idbGet('session'), sp = $('#splash'), wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const fast = matchMedia('(prefers-reduced-motion:reduce)').matches || sessionStorage.getItem('asc-splash');
+  await wait(fast ? 300 : 5400);
   sessionStorage.setItem('asc-splash', '1');
-  sp.classList.add('out'); setTimeout(() => sp.remove(), 1500);
-  if (sess) { try { await start(sess); return; } catch (x) { $('#app').hidden = true; $('#err').textContent = x.message; } }
-  $('#auth').hidden = false; $('#srv').focus({ preventScroll: true });
+  sp.classList.add('exit'); setTimeout(() => sp.remove(), fast ? 400 : 2600);
+  const showLogin = (msg) => {
+    if (msg) $('#err').textContent = msg;
+    const a = $('#auth'); a.hidden = false; if (!fast) a.classList.add('in');
+    if (!matchMedia('(pointer:coarse)').matches) setTimeout(() => $('#srv').focus({ preventScroll: true }), fast ? 0 : 3700);
+  };
+  if (sess) {
+    await wait(fast ? 0 : 700);
+    try { await start(sess); return; } catch (x) { $('#app').hidden = true; return showLogin(x.message); }
+  }
+  showLogin();
 })();
