@@ -55,6 +55,7 @@ const netErr = () => new Error('Não foi possível conectar. Confira o endereço
 async function loadXtream({ base, u, p }) {
   const q = (a) => fetch(viaProxy(`${base}/player_api.php?username=${encodeURIComponent(u)}&password=${encodeURIComponent(p)}${a ? '&action=' + a : ''}`), FO())
     .then((r) => { if (!r.ok) throw 0; return r.json(); }).catch(() => { throw netErr(); });
+  ST.api = { base, u, p, q };   // já disponível enquanto o catálogo ainda baixa
   const info = await q('');
   if (info?.user_info?.auth != 1) throw new Error('Usuário ou senha incorretos, ou conta inativa.');
   const ext = liveExt(info);   // m3u8 ou ts, conforme os formatos liberados na conta
@@ -62,7 +63,6 @@ async function loadXtream({ base, u, p }) {
   const [L, M, S, CL, CM, CS] = await Promise.all([q('get_live_streams'), q('get_vod_streams'), q('get_series'), opt('get_live_categories'), opt('get_vod_categories'), opt('get_series_categories')]);
   const eu = encodeURIComponent(u), ep = encodeURIComponent(p), names = (a) => new Map(arr(a).map((x) => [String(x.category_id), x.category_name]));
   const cl = names(CL), cm = names(CM), cs = names(CS);
-  ST.api = { base, u, p, q };
   return {
     live: arr(L).map((x) => ({ kind: 'live', name: nm(x.name), logo: x.stream_icon, cat: catOf(cl.get(String(x.category_id))), url: `${base}/live/${eu}/${ep}/${x.stream_id}.${ext}` })),
     movie: arr(M).map((x) => ({ kind: 'movie', name: nm(x.name), logo: x.stream_icon, cat: catOf(cm.get(String(x.category_id))), url: `${base}/movie/${eu}/${ep}/${x.stream_id}.${x.container_extension || 'mp4'}` })),
@@ -76,14 +76,30 @@ function sortKinds(list) {
   return out;
 }
 const loadM3U = (text) => sortKinds(parseM3U(text));
-async function start(sess) {
+const ckey = (x) => `cat:${x.base}|${x.u}`;
+const total = (it) => it.live.length + it.movie.length + it.series.length;
+function apply(items) {
+  ST.items = items;
+  ST.cats = { live: buildCats(items.live, 'live'), movie: buildCats(items.movie, 'movie'), series: buildCats(items.series, 'series') };
+}
+/* cache=true (só com "Manter conectado"): o catálogo da última vez aparece na hora e é trocado pelo do servidor quando ele responder. */
+async function start(sess, cache = false) {
   ST.sess = sess;
   $('#auth').hidden = true; $('#app').hidden = false; skeleton();
-  const items = sess.mode === 'x' ? await loadXtream(sess) : sess.items ? sortKinds(sess.items) : loadM3U(sess.text || '');
-  if (!(items.live.length + items.movie.length + items.series.length)) throw new Error('Nenhum canal encontrado nesta lista.');
   const f = await idbGet('fav'); ST.fav = new Set(Array.isArray(f) ? f : []);
-  ST.items = items; ST.cats = { live: buildCats(items.live, 'live'), movie: buildCats(items.movie, 'movie'), series: buildCats(items.series, 'series') };
-  go('home');
+  if (sess.mode !== 'x') {
+    const items = sess.items ? sortKinds(sess.items) : loadM3U(sess.text || '');
+    if (!total(items)) throw new Error('Nenhum canal encontrado nesta lista.');
+    apply(items); return go('home');
+  }
+  const old = cache ? await idbGet(ckey(sess)) : null, shown = !!(old?.live && total(old));
+  if (shown) { apply(old); go('home'); }
+  let items;
+  try { items = await loadXtream(sess); } catch (e) { if (shown && !/^Usuário/.test(e.message)) return; throw e; }   // sem rede: fica com o catálogo salvo
+  if (!total(items)) { if (shown) return; throw new Error('Nenhum canal encontrado nesta lista.'); }
+  if (cache) idbSet(ckey(sess), items);
+  apply(items);
+  if (!shown || (ST.tab === 'home' && !pl.open)) go('home');
 }
 
 /* ---------- interface ---------- */
@@ -130,7 +146,10 @@ function hero() {
   if (!calm) heroTimer = setInterval(() => { if (!rail.isConnected) clearInterval(heroTimer); else if (!hold && !pl.open) to(at() + 1); }, 6500);
   return h('section', { class: 'hero' }, rail, h('div', { class: 'hc glass' }, n, h('button', { type: 'button', 'aria-label': 'Anterior', onclick: () => to(at() - 1) }, '‹'), h('button', { type: 'button', 'aria-label': 'Próximo', onclick: () => to(at() + 1) }, '›')));
 }
-function skeleton() { $('#main').replaceChildren(h('div', { class: 'rail', role: 'status', 'aria-label': 'Carregando sua lista' }, ...Array.from({ length: 8 }, () => h('div', { class: 'skel' })))); }
+function skeleton() {
+  const sk = (live) => h('section', {}, h('div', { class: 'skel sk-title' }), h('div', { class: 'rail' }, ...Array.from({ length: 8 }, () => h('div', { class: 'skel' + (live ? ' live' : '') }))));
+  $('#main').replaceChildren(h('div', { class: 'skwrap', role: 'status', 'aria-label': 'Carregando sua lista' }, h('div', { class: 'skel sk-hero' }), sk(true), sk(false), sk(false)));
+}
 
 const favRow = () => {
   const a = Object.values(ST.items).flat().filter(isFav).slice(0, 24); if (!a.length) return '';
@@ -241,12 +260,30 @@ async function diagnose(url, title, err) {
   }
 }
 let playId = 0;
-function play(title, url, kind, tries = 0) {
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/* Antes de tocar, confere no provedor se há tela livre. Se a tela anterior (ou a conexão extra que o navegador abre num filme)
+   ainda não foi liberada, espera até ~20 s em vez de falhar. */
+async function waitSlot(id) {
+  if (!ST.api) return true;
+  for (let k = 0; k < 7; k++) {
+    let u; try { u = (await ST.api.q('')).user_info || {}; } catch { return true; }
+    const max = Number(u.max_connections) || 0, act = Number(u.active_cons) || 0;
+    if (!max || act < max) return true;
+    if (id !== playId || !pl.open) return false;
+    say(`Aguardando o provedor liberar a tela anterior (${act} de ${max} em uso)…`);
+    await sleep(3000);
+    if (id !== playId || !pl.open) return false;
+  }
+  return true;   // esperou bastante: tenta mesmo assim
+}
+async function play(title, url, kind, tries = 0) {
   const id = ++playId;
   $('#plt').textContent = title; say('Carregando…'); if (!pl.open) pl.showModal();
+  if (!(await waitSlot(id)) || id !== playId || !pl.open) return;
+  say('Carregando…');
   const fail = (e) => diagnose(url, title, e).then((m) => {
     if (id !== playId || !pl.open) return;
-    if (tries < 2 && m.startsWith('Limite de telas')) {   // muitas vezes é o próprio canal anterior ainda sendo liberado pelo provedor
+    if (tries < 2 && m.startsWith('Limite de telas')) {
       say(`${m} Tentando de novo em 8 segundos…`, true);
       setTimeout(() => { if (id === playId && pl.open) play(title, url, kind, tries + 1); }, 8000);
     } else say(m, true);
@@ -282,7 +319,7 @@ let mode = 'x';
 const setMode = (m) => { mode = m; $('#t-x').setAttribute('aria-selected', m === 'x'); $('#t-m').setAttribute('aria-selected', m === 'm'); $('#p-x').hidden = m !== 'x'; $('#p-m').hidden = m !== 'm'; $('#err').textContent = ''; };
 $('#t-x').onclick = () => setMode('x'); $('#t-m').onclick = () => setMode('m');
 document.querySelectorAll('#nav [data-tab]').forEach((b) => b.addEventListener('click', () => { go(b.dataset.tab); $('#main').focus({ preventScroll: true }); }));
-$('#out').onclick = async () => { await idbSet('session', null); location.reload(); };
+$('#out').onclick = async () => { await idbSet('session', null); if (ST.sess?.mode === 'x') await idbSet(ckey(ST.sess), null); location.reload(); };
 
 $('#form').addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -316,7 +353,7 @@ $('#form').addEventListener('submit', async (e) => {
       sess = { mode: 'm', items };
     }
     btn.textContent = 'Montando catálogo…';
-    await start(sess); fails = 0; $('#pwd').value = ''; $('#mf').value = '';
+    await start(sess, $('#keep').checked); fails = 0; $('#pwd').value = ''; $('#mf').value = '';
     if (notice) $('#main').prepend(h('p', { class: 'empty', role: 'status' }, notice));
     if ($('#keep').checked) await idbSet('session', sess);
   } catch (x) {
@@ -331,7 +368,7 @@ $('#form').addEventListener('submit', async (e) => {
   const sp = $('#splash'), reduced = matchMedia('(prefers-reduced-motion:reduce)').matches;
   const seen = false;
   let exited = false; const afterExit = [];
-  runSplash(sp, { reduced, onExit: () => { exited = true; afterExit.splice(0).forEach((f) => f()); } }).catch(() => { sp.remove(); exited = true; afterExit.splice(0).forEach((f) => f()); });
+  runSplash(sp, { reduced: false, onExit: () => { exited = true; afterExit.splice(0).forEach((f) => f()); } }).catch(() => { sp.remove(); exited = true; afterExit.splice(0).forEach((f) => f()); });
   const later = (f) => (exited ? f() : afterExit.push(f));
   const sess = await idbGet('session');
   const showLogin = (msg) => {
@@ -343,7 +380,7 @@ $('#form').addEventListener('submit', async (e) => {
     });
   };
   if (sess) {
-    try { await start(sess); return; } catch (x) { $('#app').hidden = true; return showLogin(x.message); }
+    try { await start(sess, true); return; } catch (x) { $('#app').hidden = true; return showLogin(x.message); }
   }
   showLogin();
 })();

@@ -63,3 +63,8 @@ O player descobre o motivo real antes de mostrar a mensagem:
 - **Favoritos:** estrela em cada item; guardados só no navegador (IndexedDB), por tipo + nome + categoria, sem a URL (que leva usuário e senha).
 - **Limite de telas:** se o provedor diz que a única tela está em uso, o site espera e tenta de novo até 2 vezes (8 s); entre métodos de reprodução há uma pausa de 2,5 s.
 - Visual: fundo com brilho suave, menu de vidro, cantos arredondados, animações leves (desligadas com `prefers-reduced-motion`).
+
+## Telas do provedor, carregamento e abertura
+- **Antes de tocar**, o site pergunta ao provedor quantas telas estão em uso (`active_cons` x `max_connections`). Se estiver cheio, espera até ~20 s mostrando "Aguardando o provedor liberar a tela anterior". Motivos comuns: o canal anterior ainda sendo liberado pelo provedor e o navegador abrindo mais de uma conexão para um mesmo filme.
+- **Skeleton:** ao entrar, aparece na hora o esqueleto da página (destaque e 3 filas). Com "Manter conectado", o catálogo da última vez aparece em instantes e é trocado pelo do servidor quando ele responder (guardado no navegador; apagado em "Sair").
+- **Abertura animada (Lottie):** agora toca mesmo quando o sistema está com "reduzir movimento"/animações desligadas (no Windows: Configurações > Acessibilidade > Efeitos visuais > Efeitos de animação). Se a animação falhar, o motivo aparece no console do navegador.

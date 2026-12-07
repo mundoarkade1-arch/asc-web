@@ -42,7 +42,7 @@ export function runSplash(root, { reduced = false, onExit = () => {} } = {}) {
         anim.setSpeed(SPEED);
         root.classList.add('on');
         anim.addEventListener('complete', () => setTimeout(finish, 250));
-      } catch { still(); }
+      } catch (e) { console.warn('Abertura animada falhou:', e); still(); }
     })();
   });
 }
