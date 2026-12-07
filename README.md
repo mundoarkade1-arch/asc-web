@@ -16,7 +16,7 @@ Player web para listas IPTV: TV ao vivo, filmes e séries. Site estático, sem b
 ## Catálogo
 - Filmes, séries e TV ao vivo são separados pela lista Xtream ou, no M3U, por endereço (`/movie/`, `/series/`), arquivo de vídeo e nome do grupo. Episódios "Nome S01E02" viram uma série só, com temporadas.
 - Cada aba tem filtro por categoria (grupo da lista) e busca. O carrossel do início mostra só filmes e séries com capa.
-- Visual: Big Shoulders (títulos, hospedada em `assets/fonts/`) + fonte do sistema; fundo grafite, destaque turquesa da logo.
+- Visual: Big Shoulders (títulos, hospedada em `assets/fonts/`) + fonte do sistema; fundo grafite quente, destaque champanhe (a cor da logo).
 
 ## Segurança e privacidade
 - **Cabeçalhos** (`_headers`, Cloudflare): CSP restritiva, sem iframe (clickjacking), `nosniff`, sem referrer, HSTS. A mesma CSP vai em `<meta>` como reserva (sem `frame-ancestors`).
@@ -66,6 +66,22 @@ Trazido do aplicativo de Windows, onde resolveu canais 24 h / adultos travando e
 - **Filme/série com 403.** Se o provedor recusar com a conta em dia, o site espera 4 s e tenta de novo uma vez antes de mostrar o erro (8 s e duas vezes no caso de "limite de telas").
 
 Limite: o "um canal por vez" fica na memória do Worker, por sessão. Se o Cloudflare atender o mesmo usuário em outra instância, o cancelamento ainda vem do fechamento da conexão do navegador. Para testar: `node --test tests/*.mjs`.
+
+## Visual e cor
+
+Uma cor só em todo o app: **champanhe `#c9a56a`** (a mesma do ASC DESK) sobre grafite quente (`#12110f` fundo, `#1a1816` cartões, `#24211e` elevado, texto `#efe9de`). Ela marca só a ação principal, a seleção e o filtro ativo; o resto é neutro. Todos os contrastes passam de 4,5:1.
+- Cor em um lugar só: `--ac` (e `--on`, o texto sobre ela) no topo de `assets/css/styles.css`. Trocando ali, muda o app inteiro.
+- Ícone: `assets/favicon.svg` (aba do navegador), o símbolo `#lg` no `index.html` (logo no login e na barra), `assets/apple-touch-icon.png` (tela inicial do iPhone) e `theme-color`. A animação de abertura é recolorida por `BRAND` em `assets/js/splash.js`; o movimento não muda.
+- Sem degradês coloridos, brilhos ou lavagens de cor no fundo; semânticos (erro) suavizados dentro da paleta.
+
+## Filmes e séries recusados (403)
+
+Os canais passam pelo mesmo proxy e abrem, então quando só os filmes dão 403 o problema está no servidor de filmes do provedor. O site agora tenta, em ordem:
+1. o proxy pede como player (`v=1`: Accept genérico, sem Accept-Language), depois como VLC e depois **sem o cabeçalho Range**;
+2. se ainda for recusado, procura o endereço do mesmo filme/episódio na **lista do próprio servidor** (`get.php`, a que o DESK usa; alguns provedores entregam o filme em outro servidor, porta ou extensão) e toca com ele (`assets/js/vodfix.js`; lê a lista aos poucos e para ao achar);
+3. por fim espera 4 s e tenta de novo (a tela pode estar presa) antes de mostrar o erro.
+
+A mensagem final diz **qual servidor recusou** e depois de quantos redirecionamentos (`x-asc-final` / `x-asc-hops` / `x-asc-ua` no proxy). Se o servidor de filmes bloquear os IPs do Cloudflare de vez, nada no site resolve: use endereço https do provedor ou o app.
 
 ## Categorias, busca e favoritos
 - Cada aba tem a barra de busca, o botão **Categorias** (abre uma janela com busca e todas as categorias) e atalhos rápidos por assunto.

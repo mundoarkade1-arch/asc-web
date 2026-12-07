@@ -17,6 +17,8 @@ before(async () => {
       r.setHeader('content-type', 'video/mp2t'); r.setHeader('content-length', '10');
       if (hits['/seg.ts'] === 1) { r.write(SEG.subarray(0, 4)); setTimeout(() => r.destroy(), 20); } else r.end(SEG);
     }
+    else if (u.pathname === '/norange.mp4') { hits.hdr = q.headers; if (q.headers.range) { r.statusCode = 403; return r.end('no'); } r.setHeader('content-type', 'video/mp4'); r.end('FILME'); }   // recusa o Range de abertura
+    else if (u.pathname === '/vlconly.mp4') { if (!/vlc/i.test(q.headers['user-agent'] || '')) { r.statusCode = 403; return r.end('no'); } r.setHeader('content-type', 'video/mp4'); r.end('FILME-VLC'); }
     else if (u.pathname === '/r1') { r.statusCode = 302; r.setHeader('location', '/dir/r2.m3u8'); r.end(); }
     else if (u.pathname === '/dir/r2.m3u8') { r.setHeader('content-type', 'application/vnd.apple.mpegurl'); r.end('#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\nseg.ts\n'); }
     else if (u.pathname === '/movie.mp4') { const rg = q.headers.range; r.setHeader('content-type', 'video/mp4'); if (rg) { r.statusCode = 206; r.setHeader('content-range', 'bytes 0-3/10'); r.end('abcd'); } else r.end('abcdefghij'); }
@@ -78,4 +80,20 @@ test('playlist depois de redirecionamento: trechos relativos usam o endereço FI
 test('filme com Range segue em streaming (206) e não é bufferizado', async () => {
   const r = await call('/movie.mp4', '&c=iiiiii09.1', { range: 'bytes=0-3', 'sec-fetch-dest': 'video' });
   assert.equal(r.status, 206); assert.equal(await r.text(), 'abcd');
+});
+
+test('filme (v=1): pede como player, sem Accept-Language, e informa o servidor final', async () => {
+  const r = await call('/movie.mp4', '&c=jjjjjj10.1&v=1', { range: 'bytes=0-', 'accept-language': 'pt-BR', accept: 'video/webm,video/*', 'sec-fetch-dest': 'video' });
+  assert.equal(r.status, 206); assert.equal(r.headers.get('x-asc-final'), new URL(base).host); assert.equal(r.headers.get('x-asc-hops'), '0');
+  assert.equal(hits.hdr?.['accept-language'], undefined);
+});
+test('filme: servidor recusa o Range de abertura → o proxy tenta sem Range e abre', async () => {
+  const r = await call('/norange.mp4', '&c=kkkkkk11.1&v=1', { range: 'bytes=0-', 'sec-fetch-dest': 'video' });
+  assert.equal(r.status, 200); assert.equal(await r.text(), 'FILME'); assert.equal(r.headers.get('x-asc-ua'), 'norange');
+  const canal = await call('/norange.mp4', '&c=kkkkkk11.2', { range: 'bytes=0-', 'sec-fetch-dest': 'video' });   // fora do modo filme não tira o Range
+  assert.equal(canal.status, 403);
+});
+test('servidor que só aceita VLC: o proxy tenta como VLC e abre', async () => {
+  const r = await call('/vlconly.mp4', '&c=llllll12.1&v=1', { 'user-agent': 'Mozilla/5.0 Chrome/130' });
+  assert.equal(r.status, 200); assert.equal(await r.text(), 'FILME-VLC'); assert.equal(r.headers.get('x-asc-ua'), 'vlc');
 });

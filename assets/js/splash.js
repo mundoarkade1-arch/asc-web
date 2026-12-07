@@ -1,9 +1,9 @@
 /* Abertura: toca o Lottie assets/anim/loading.json (lottie-web "light", hospedado em assets/vendor) e, quando termina,
    remove o overlay e libera o login. Toque ou tecla pula. Se algo falhar, mostra só a logo por um instante e segue. */
-const BRAND = [0.369, 0.918, 0.831];          // #5eead4, cor da marca (--ac)
+const BRAND = [0.788, 0.647, 0.416];          // #c9a56a (champanhe), cor da marca (--ac)
 const SPEED = 1.8, SAFETY = 9000, EXIT = 480;  // 240 quadros a 30 fps / 1,8 ≈ 4,4 s
 
-/* Troca as cores do arquivo (rosa/azul) pela cor da marca, sem mexer no movimento. */
+/* Troca as cores do arquivo (rosa/azul do arquivo original) pela cor da marca, sem mexer no movimento. */
 function recolor(node) {
   if (Array.isArray(node)) return node.forEach(recolor);
   if (!node || typeof node !== 'object') return;

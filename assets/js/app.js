@@ -5,6 +5,7 @@ import { runSplash } from './splash.js';
 import { viaProxy } from './proxy.js';
 import { liveExt, accountProblem } from './account.js';
 import { catParts, buildCats, isLoop } from './cats.js';
+import { findInList } from './vodfix.js';
 
 const $ = (s) => document.querySelector(s);
 const h = (t, a = {}, ...k) => {
@@ -220,9 +221,9 @@ const CODEC = 'O navegador não consegue tocar este formato ou codec (comum em .
 async function probe(url) {
   const ac = new AbortController(), timer = setTimeout(() => ac.abort(), 12000);
   try {
-    const r = await fetch(viaProxy(url), { headers: { Range: 'bytes=0-1' }, credentials: 'omit', referrerPolicy: 'no-referrer', signal: ac.signal });
+    const r = await fetch(viaProxy(url, { v: /\/(movie|series)\//i.test(url) }), { headers: { Range: 'bytes=0-1' }, credentials: 'omit', referrerPolicy: 'no-referrer', signal: ac.signal });
     const st = r.status, out = {
-      st, ours: r.headers.get('x-asc-error') === '1', ct: (r.headers.get('content-type') || '').split(';')[0],
+      st, host: r.headers.get('x-asc-final') || '', hops: r.headers.get('x-asc-hops') || '', ours: r.headers.get('x-asc-error') === '1', ct: (r.headers.get('content-type') || '').split(';')[0],
       sandbox: (r.headers.get('content-security-policy') || '').includes('sandbox'), txt: st >= 400 ? (await r.text()).slice(0, 80) : '',
     };
     try { await r.body?.cancel(); } catch { /* ok */ }
@@ -239,7 +240,7 @@ async function diagnose(url, title, err) {
   const d = await diagnose0(url, title, err);
   const denied = /HTTP (401|403|461)\b/.test(d), slot = d.startsWith('Limite de telas');
   /* recusa (403) com a conta em dia costuma ser o provedor ainda segurando a tela do canal anterior: vale uma nova tentativa */
-  return { m: d, retry: slot ? 2 : denied && !/venceu|desativada|bloqueada|vencida/.test(d) ? 1 : 0 };
+  return { m: d, denied: denied && !/venceu|desativada|bloqueada|vencida/.test(d), retry: slot ? 2 : denied && !/venceu|desativada|bloqueada|vencida/.test(d) ? 1 : 0 };
 }
 async function diagnose0(url, title, err) {
   const codec = err?.code === 4 || err?.name === 'NotSupportedError';   // atenção: o navegador também usa o código 4 quando o servidor responde erro HTTP
@@ -247,13 +248,15 @@ async function diagnose0(url, title, err) {
   try {
     let r = await probe(url);
     if (r.st >= 400 && alt !== url) { const r2 = await probe(alt).catch(() => null); if (r2 && r2.st < 400) r = r2; }   // canal ao vivo: o .ts pode estar liberado quando o .m3u8 não
-    const { st, ours, ct, sandbox, txt } = r;
+    const { st, ours, ct, sandbox, txt, host, hops } = r;
+    const vod = /\/(movie|series)\//i.test(url);
     if (viaP && !ours && !sandbox) return 'Este endereço é http:// e o site não tem o proxy (Cloudflare Worker). Sem ele o navegador bloqueia o canal. Hospedagens como o GitHub Pages não têm proxy.';
     if (ours && st === 403) return `O proxy recusou a chamada (${txt}). Atualize a página (Ctrl+F5) ou tente outro navegador.`;
     if (ours && st === 502) return 'O proxy do site não conseguiu falar com o servidor do canal. Ele pode estar offline ou bloquear os servidores do Cloudflare (comum em provedores IPTV).';
     if (st === 401 || st === 403) {
       return (await accountWhy())
-        || (viaP ? `O provedor recusou o acesso (HTTP ${st}) quando o site pediu pelo proxy. A conta parece em dia e sem excesso de telas, então o provedor deve bloquear os servidores do Cloudflare. Se ele tiver endereço https://, entre com esse endereço. Ou use o app ASC no TX9 ou no celular.`
+        || (vod ? `O servidor de filmes e séries${host ? ' (' + host + ')' : ''} recusou o acesso (HTTP ${st}), mesmo pedindo como navegador, como VLC e sem o cabeçalho Range${+hops ? `, depois de ${hops} redirecionamento(s)` : ''}. A conta está em dia e os canais abrem pelo mesmo proxy, então o bloqueio é só neste servidor de filmes (costuma recusar os servidores do Cloudflare). Peça ao provedor um endereço https:// ou use o app ASC no TX9 ou no celular.`
+          : viaP ? `O provedor recusou o acesso (HTTP ${st}) quando o site pediu pelo proxy${host ? ' (servidor ' + host + ')' : ''}. A conta parece em dia e sem excesso de telas, então o provedor deve bloquear os servidores do Cloudflare. Se ele tiver endereço https://, entre com esse endereço. Ou use o app ASC no TX9 ou no celular.`
           : `O provedor recusou o acesso (HTTP ${st}). A conta parece em dia. Pergunte ao provedor se este canal e este formato estão liberados.`);
     }
     if (st === 404) return 'O provedor não encontrou este canal (HTTP 404). A lista pode estar desatualizada.';
@@ -283,17 +286,23 @@ async function waitSlot(id) {
   }
   return true;   // esperou bastante: tenta mesmo assim
 }
-async function play(title, url, kind, tries = 0) {
+async function play(title, url, kind, tries = 0, fromList = false) {
   const id = ++playId, slow = kind === 'live' && isLoop(title, curCat);   // canal 24 h / adulto: abre pelo .ts, espera mais, reconecta sozinho
   $('#plt').textContent = title; say('Carregando…'); if (!pl.open) pl.showModal();
   if (!(await waitSlot(id)) || id !== playId || !pl.open) return;
   say(slow ? 'Carregando… canais 24 horas e adultos podem demorar alguns segundos para abrir.' : 'Carregando…');
-  const fail = (e) => diagnose(url, title, e).then(({ m, retry }) => {
+  const fail = (e) => diagnose(url, title, e).then(async ({ m, retry, denied }) => {
     if (id !== playId || !pl.open) return;
+    if (denied && kind !== 'live' && !fromList && ST.api) {   // como o DESK: o endereço certo do filme/episódio é o que o servidor lista no get.php
+      say('O endereço montado pela API foi recusado. Procurando o endereço na lista do servidor…');
+      const u2 = await findInList(ST.api, url);
+      if (id !== playId || !pl.open) return;
+      if (u2 && u2 !== url) return play(title, u2, kind, 0, true);
+    }
     if (tries < retry) {
       const sec = retry === 2 ? 8 : 4;
       say(`${m} Tentando de novo em ${sec} segundos…`, true);
-      setTimeout(() => { if (id === playId && pl.open) play(title, url, kind, tries + 1); }, sec * 1000);
+      setTimeout(() => { if (id === playId && pl.open) play(title, url, kind, tries + 1, fromList); }, sec * 1000);
     } else say(m, true);
   });
   player.play(video, url, fail, kind, { slow, onStatus: (t) => { if (id === playId && pl.open) say(t); } }).catch(fail);

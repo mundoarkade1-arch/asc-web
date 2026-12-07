@@ -168,7 +168,7 @@ export async function play(video, url, onError, kind = 'live', opts = {}) {
   const run = async (s) => {
     if (!alive()) return;
     started = false; stuck = 0; lastT = -1; r.m = s.m;
-    const src = viaProxy(s.url, { c: token, s: slow });
+    const src = viaProxy(s.url, { c: token, s: slow, v: !live });
     if (s.m === 'direct') {
       r.onErr = () => next(video.error);
       video.addEventListener('error', r.onErr);

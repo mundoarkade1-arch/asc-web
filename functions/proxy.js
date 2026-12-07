@@ -14,7 +14,10 @@
      Para eles o proxy espera mais (20 s) e repete uma vez se o servidor não responder.
    • REDIRECIONAMENTO INTERNO: o proxy segue os redirecionamentos do provedor (até 6), mantendo Range, e revalida o host a cada passo.
    • TRECHOS HLS COM REPETIÇÃO: o trecho inteiro é baixado aqui; se a conexão cair no meio, repete (até 3 vezes) sem o player perceber.
-   • Se o cliente fecha o canal (ou troca), o pedido ao provedor é cancelado junto, para o provedor liberar a tela logo. */
+   • Se o cliente fecha o canal (ou troca), o pedido ao provedor é cancelado junto, para o provedor liberar a tela logo.
+   • FILME/SÉRIE (v=1): pede como player (Accept genérico, sem Accept-Language) e, se o provedor recusar (401/403/461), tenta como VLC e depois
+     sem o cabeçalho Range. Toda resposta de vídeo diz, em x-asc-final / x-asc-hops / x-asc-ua, qual servidor respondeu e o que foi preciso
+     (o site usa isso para explicar o motivo real quando algo é recusado). */
 
 const SEC = {
   'x-content-type-options': 'nosniff',
@@ -115,7 +118,7 @@ async function attempt(url, headers, o) {
 /** Abre o endereço seguindo redirecionamentos (até 6). Muitos painéis IPTV recusam (401/403/461) quem não se identifica como player:
  *  uma segunda tentativa como VLC; se também falhar, vale a resposta original. Devolve { res, url } ou { err, why }. */
 async function open(first, headers, o, env) {
-  let url = first;
+  let url = first, via = '';
   for (let hop = 0; hop <= MAX_HOPS; hop++) {
     if (!/^https?:$/.test(url.protocol) || url.username || url.password) return { err: 400, why: 'url' };
     if (blockedHost(url.hostname) && !env?.ASC_ALLOW_PRIVATE) return { err: 403, why: 'blocked' };
@@ -126,8 +129,16 @@ async function open(first, headers, o, env) {
         const h2 = new Headers(headers); h2.set('user-agent', VLC_UA);
         try {
           const r2 = await attempt(url, h2, o);
-          if (r2.status < 400) { drop(res); res = r2; } else drop(r2);
+          if (r2.status < 400) { drop(res); res = r2; via = 'vlc'; } else drop(r2);
         } catch (e) { if (e.kind === 'aborted') { drop(res); throw e; } /* fica com a resposta original */ }
+      }
+      /* Filme: alguns servidores recusam o Range de abertura (bytes=0-) mas entregam o arquivo sem ele. */
+      if (RETRY_UA.has(res.status) && o.vod && headers.has('range')) {
+        const h3 = new Headers(headers); h3.delete('range');
+        try {
+          const r3 = await attempt(url, h3, o);
+          if (r3.status < 400) { drop(res); res = r3; via = 'norange'; } else drop(r3);
+        } catch (e) { if (e.kind === 'aborted') { drop(res); throw e; } }
       }
     } catch (e) {
       return e.kind === 'timeout' ? { err: 504, why: 'timeout' } : e.kind === 'aborted' ? { err: 499, why: 'aborted' } : { err: 502, why: 'net' };
@@ -138,10 +149,12 @@ async function open(first, headers, o, env) {
       try { url = new URL(loc, url); } catch { return { err: 502, why: 'redirect' }; }
       continue;
     }
-    return { res, url };
+    return { res, url, hops: hop, via };
   }
   return { err: 502, why: 'redirects' };
 }
+/* Diagnóstico para o site (sem usuário/senha: só o servidor, quantos redirecionamentos e se foi preciso trocar de identificação). */
+const diag = (r) => ({ 'x-asc-final': r.url.host, 'x-asc-hops': String(r.hops), ...(r.via ? { 'x-asc-ua': r.via } : {}) });
 const failReply = (r) => reply(r.err === 403 ? 'Endereço não permitido' : r.err === 400 ? 'Endereço inválido' : r.err === 504 ? 'O servidor do canal não respondeu a tempo' : r.err === 499 ? 'Cancelado' : 'Servidor de origem indisponível', r.err, { 'x-asc-why': r.why });
 
 /** Lê o corpo inteiro até `ms`. Devolve os bytes, ou null se a conexão caiu antes de completar (tamanho diferente do prometido). */
@@ -175,14 +188,15 @@ export async function onRequest({ request, env }) {
 
   const g = gate(q.get('c'), request.signal);
   if (g.stale) return reply('Canal antigo', 409, { 'x-asc-why': 'stale' });
-  const slow = q.get('s') === '1', timed = q.has('c') || slow;
+  const slow = q.get('s') === '1', vod = q.get('v') === '1', timed = q.has('c') || slow;
   const ms = timed ? Number(env?.ASC_HEADER_MS) || (slow ? SLOW_MS : HEADER_MS) : 0;   // só pedidos de vídeo têm limite de espera (listas grandes podem demorar a começar)
 
   const headers = new Headers();
   for (const k of ['range', 'user-agent', 'accept', 'accept-language']) { const v = request.headers.get(k); if (v) headers.set(k, v); }
+  if (vod) { headers.set('accept', '*/*'); headers.delete('accept-language'); }   // filme: pede como player, sem sinais de navegador
   headers.set('accept-encoding', 'identity');
   const dest = request.headers.get('sec-fetch-dest');
-  const o = { method: request.method, signal: g.signal, ms, slow, timed, image: dest === 'image' };
+  const o = { method: request.method, signal: g.signal, ms, slow, vod, timed, image: dest === 'image' };
 
   let opened = await open(target, headers, o, env);
   if (opened.err) return failReply(opened);
@@ -190,7 +204,7 @@ export async function onRequest({ request, env }) {
 
   const ct = (up.headers.get('content-type') || '').toLowerCase().split(';')[0].trim();
   const len = Number(up.headers.get('content-length') || 0);
-  const out = {};
+  const out = diag(opened);
   for (const k of ['content-range', 'accept-ranges']) { const v = up.headers.get(k); if (v) out[k] = v; }
 
   if ((/mpegurl/.test(ct) || ct === 'text/plain' || /\.m3u8$/i.test(finalUrl.pathname)) && up.status === 200 && len < 5e6) {
@@ -206,7 +220,7 @@ export async function onRequest({ request, env }) {
     if (finished) {
       const text = new TextDecoder().decode(await new Blob(parts).arrayBuffer());
       const hls = text.startsWith('#EXTM3U') && text.includes('#EXT-X-');
-      return reply(request.method === 'HEAD' ? null : hls ? rewriteHls(text, finalUrl) : text, 200, { 'content-type': hls ? 'application/vnd.apple.mpegurl' : 'text/plain; charset=utf-8' });
+      return reply(request.method === 'HEAD' ? null : hls ? rewriteHls(text, finalUrl) : text, 200, { ...out, 'content-type': hls ? 'application/vnd.apple.mpegurl' : 'text/plain; charset=utf-8' });
     }
     const body = new ReadableStream({
       start(c) { for (const p of parts) c.enqueue(p); },
@@ -214,7 +228,7 @@ export async function onRequest({ request, env }) {
       cancel() { return rd.cancel(); },
     });
     const raw = MEDIA_CT.test(ct) || MEDIA_EXT.test(finalUrl.pathname) || dest === 'video';
-    return new Response(request.method === 'HEAD' ? null : body, { status: 200, headers: { ...SEC, 'content-type': raw ? 'application/octet-stream' : 'text/plain; charset=utf-8', 'cache-control': 'no-store' } });
+    return new Response(request.method === 'HEAD' ? null : body, { status: 200, headers: { ...SEC, ...out, 'content-type': raw ? 'application/octet-stream' : 'text/plain; charset=utf-8', 'cache-control': 'no-store' } });
   }
   const media = MEDIA_CT.test(ct) || MEDIA_EXT.test(finalUrl.pathname) || dest === 'video' || dest === 'audio';   // servidores IPTV mandam tipos errados
   const img = /^image\/(png|jpe?g|gif|webp|avif|bmp|x-icon)$/.test(ct);
@@ -224,13 +238,13 @@ export async function onRequest({ request, env }) {
   if (request.method === 'GET' && up.status === 200 && media && !request.headers.get('range') && dest !== 'video' && dest !== 'audio' && len > 0 && len <= SEG_MAX && !up.headers.get('content-encoding')) {
     for (let a = 0; a < 3; a++) {
       const got = await readFull(up, len, 25000);
-      if (got) return new Response(got, { status: 200, headers: { ...SEC, 'content-type': type, 'content-length': String(len), 'cache-control': 'no-store' } });
+      if (got) return new Response(got, { status: 200, headers: { ...SEC, ...diag(opened), 'content-type': type, 'content-length': String(len), 'cache-control': 'no-store' } });
       if (g.signal?.aborted || a === 2) break;
       await sleep(200 * (a + 1));
       opened = await open(target, headers, o, env);
       if (opened.err) return failReply(opened);
       up = opened.res;
-      if (up.status !== 200) return new Response(request.method === 'HEAD' ? null : up.body, { status: up.status, headers: { ...SEC, 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } });
+      if (up.status !== 200) return new Response(request.method === 'HEAD' ? null : up.body, { status: up.status, headers: { ...SEC, ...diag(opened), 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } });
     }
     return reply('Trecho incompleto', 502, { 'x-asc-why': 'body' });
   }
