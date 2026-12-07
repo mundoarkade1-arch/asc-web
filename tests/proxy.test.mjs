@@ -60,8 +60,8 @@ test('playlist HLS: segmentos, chaves e links absolutos passam pelo proxy', asyn
 test('lista M3U de canais não é reescrita', async () => {
   assert.equal(await (await call(base + '/lista.m3u')).text(), '#EXTM3U\n#EXTINF:-1,Canal\nhttp://a/b.m3u8\n');
 });
-test('redirecionamento volta para o proxy', async () => {
-  const r = await call(base + '/go'); assert.equal(r.status, 302); assert.equal(r.headers.get('location'), '/proxy?u=' + encodeURIComponent(base + '/api'));
+test('redirecionamento é seguido pelo próprio proxy (mantém o Range e revalida o host)', async () => {
+  const r = await call(base + '/go'); assert.equal(r.status, 200); assert.equal((await r.json()).user_info.auth, 1);
 });
 test('vídeo: repassa Range, 206 e cabeçalhos de faixa', async () => {
   const r = await call(base + '/v.mp4', { headers: { 'sec-fetch-site': 'same-origin', range: 'bytes=0-3' } });

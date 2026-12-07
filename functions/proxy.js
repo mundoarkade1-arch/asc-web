@@ -1,20 +1,39 @@
-/* Proxy do ASC Player (Cloudflare Pages Functions → rota /proxy?u=<url>).
+/* Proxy do ASC Player (Cloudflare Worker / Pages Functions → rota /proxy?u=<url>).
    Permite que o site em https acesse servidores IPTV em http e sem CORS.
    Segurança: só GET/HEAD; só chamadas do próprio site (Sec-Fetch-Site); sem user:senha na URL;
-   bloqueia hosts locais/privados; não repassa cookies; respostas não-mídia saem como text/plain com CSP sandbox.
-   Playlists HLS (.m3u8) têm os links reescritos para continuarem passando pelo proxy. Redirecionamentos voltam ao proxy. */
+   bloqueia hosts locais/privados (a cada redirecionamento também); não repassa cookies;
+   respostas não-mídia saem como text/plain com CSP sandbox.
+   Playlists HLS (.m3u8) têm os links reescritos para continuarem passando pelo proxy.
+
+   Lógica trazida do ASC DESK (lib/proxy.js), que resolveu canais 24 h / adultos travando e o erro depois de 2-3 trocas de canal:
+   • UM CANAL POR VEZ (c=<sessão>.<número>): todo pedido de vídeo leva o número do canal aberto, sempre crescente. Quando chega um
+     número maior, TUDO o que ainda estava aberto do canal anterior é cancelado na hora. Servidores IPTV com 1 ou 2 conexões por login
+     recusavam o canal novo (erro 403/limite de telas) porque o canal velho continuava pendurado. Pedido com número MENOR (atrasado,
+     de um canal já trocado) é recusado sem sair para a internet. A sessão (sessão = aba do navegador) isola um usuário do outro.
+   • CANAL LENTO (s=1): canais 24 h / adultos rodam numa fila de arquivos em loop e muitos servidores só montam a fila no 1º pedido.
+     Para eles o proxy espera mais (20 s) e repete uma vez se o servidor não responder.
+   • REDIRECIONAMENTO INTERNO: o proxy segue os redirecionamentos do provedor (até 6), mantendo Range, e revalida o host a cada passo.
+   • TRECHOS HLS COM REPETIÇÃO: o trecho inteiro é baixado aqui; se a conexão cair no meio, repete (até 3 vezes) sem o player perceber.
+   • Se o cliente fecha o canal (ou troca), o pedido ao provedor é cancelado junto, para o provedor liberar a tela logo. */
 
 const SEC = {
   'x-content-type-options': 'nosniff',
   'referrer-policy': 'no-referrer',
   'content-security-policy': "default-src 'none'; sandbox",
 };
-const reply = (body, status, extra = {}) => new Response(body, { status, headers: { ...SEC, 'cache-control': 'no-store', 'content-type': 'text/plain; charset=utf-8', ...(status >= 400 ? { 'x-asc-error': '1' } : {}), ...extra } });   // x-asc-error: erro do próprio proxy (não do servidor IPTV)
+/* x-asc-error: erro do próprio proxy (não do servidor IPTV). x-asc-why: motivo curto (timeout, net, stale, body, redirects, blocked). */
+const reply = (body, status, extra = {}) => new Response(body, { status, headers: { ...SEC, 'cache-control': 'no-store', 'content-type': 'text/plain; charset=utf-8', ...(status >= 400 ? { 'x-asc-error': '1' } : {}), ...extra } });
 const MEDIA_EXT = /\.(ts|m4s|mp4|m4v|mkv|avi|mov|webm|aac|mp3|m4a|flv|mpe?g|3gp|wmv|ogg|opus)$/i;
 const MEDIA_CT = /^(video|audio)\/|^(application|binary)\/octet-stream$|^application\/(mp4|mpegurl|x-mpegurl|x-matroska)$/;
 const VLC_UA = 'VLC/3.0.21 LibVLC/3.0.21';
 const RETRY_UA = new Set([401, 403, 461]);
 const wrap = (u) => '/proxy?u=' + encodeURIComponent(u);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const HEADER_MS = 15000;      // espera pela resposta do servidor (pedidos de vídeo)
+const SLOW_MS = 20000;        // canal 24 h / adulto
+const SEG_MAX = 12 * 1024 * 1024;   // trecho inteiro baixado aqui (com repetição) até 12 MB
+const MAX_HOPS = 6;
 
 export function blockedHost(host) {
   const h = host.toLowerCase().replace(/^\[|\]$/g, '');
@@ -36,41 +55,145 @@ export function rewriteHls(text, base) {
   }).join('\n');
 }
 
+/* ---------- Um canal por vez ----------
+   Estado na memória do Worker, uma entrada por sessão (aba). Melhor esforço: se o Cloudflare atender o mesmo usuário em outra
+   instância, o cancelamento ainda acontece pelo fechamento da conexão do navegador (request.signal). */
+const GATES = new Map();
+const GATE_TTL = 60 * 60 * 1000;
+const TOKEN = /^([a-z0-9]{6,40})\.(\d{1,15})$/i;
+function anySignal(list) {
+  const s = list.filter(Boolean);
+  if (s.length < 2) return s[0];
+  if (typeof AbortSignal.any === 'function') return AbortSignal.any(s);
+  const c = new AbortController();
+  for (const x of s) { if (x.aborted) { c.abort(); break; } x.addEventListener('abort', () => c.abort(), { once: true }); }
+  return c.signal;
+}
+/** Registra o pedido no "um canal por vez". Devolve { signal } (cancela quando o canal for trocado ou o navegador sair) ou { stale: true }. */
+export function gate(token, own) {
+  const m = TOKEN.exec(token || '');
+  if (!m) return { signal: own };
+  const sid = m[1].toLowerCase(), n = Number(m[2]), now = Date.now();
+  let g = GATES.get(sid);
+  if (!g) {
+    if (GATES.size >= 2000) for (const [k, v] of GATES) if (now - v.at > GATE_TTL || GATES.size > 1500) GATES.delete(k);
+    g = { tok: 0, ac: new AbortController(), at: now }; GATES.set(sid, g);
+  }
+  g.at = now;
+  if (n < g.tok) return { stale: true };
+  if (n > g.tok) { g.tok = n; try { g.ac.abort(); } catch { /* ok */ } g.ac = new AbortController(); }
+  return { signal: anySignal([own, g.ac.signal]) };
+}
+
+/* ---------- Conexão com o provedor ---------- */
+const drop = (r) => { try { r?.body?.cancel(); } catch { /* ok */ } };
+/** Um pedido ao provedor. `ms` limita só a espera pelos cabeçalhos; depois disso o fluxo segue e só cancela se o canal for trocado. */
+async function once(url, headers, o) {
+  const ac = new AbortController();
+  let timedOut = false;
+  if (o.signal) { if (o.signal.aborted) throw Object.assign(new Error('aborted'), { kind: 'aborted' }); o.signal.addEventListener('abort', () => ac.abort(), { once: true }); }
+  const t = o.ms ? setTimeout(() => { timedOut = true; ac.abort(); }, o.ms) : 0;
+  try {
+    return await fetch(url.href, { method: o.method, headers, redirect: 'manual', signal: ac.signal, ...(o.image ? { cf: { cacheEverything: true, cacheTtl: 86400 } } : {}) });
+  } catch {
+    const kind = timedOut ? 'timeout' : o.signal?.aborted ? 'aborted' : 'net';
+    throw Object.assign(new Error(kind), { kind });
+  } finally { clearTimeout(t); }
+}
+/** `once` com as repetições que o DESK faz: canal lento repete 1 vez se o servidor não responde a tempo; falha de rede repete até 2 vezes. */
+async function attempt(url, headers, o) {
+  let slowRetry = !!o.slow, netRetry = o.timed ? 2 : 0;
+  for (;;) {
+    try { return await once(url, headers, o); } catch (e) {
+      if (e.kind === 'aborted') throw e;
+      if (e.kind === 'timeout' && slowRetry) { slowRetry = false; continue; }
+      if (e.kind === 'net' && netRetry > 0) { netRetry--; await sleep(250 * (3 - netRetry)); continue; }
+      throw e;
+    }
+  }
+}
+/** Abre o endereço seguindo redirecionamentos (até 6). Muitos painéis IPTV recusam (401/403/461) quem não se identifica como player:
+ *  uma segunda tentativa como VLC; se também falhar, vale a resposta original. Devolve { res, url } ou { err, why }. */
+async function open(first, headers, o, env) {
+  let url = first;
+  for (let hop = 0; hop <= MAX_HOPS; hop++) {
+    if (!/^https?:$/.test(url.protocol) || url.username || url.password) return { err: 400, why: 'url' };
+    if (blockedHost(url.hostname) && !env?.ASC_ALLOW_PRIVATE) return { err: 403, why: 'blocked' };
+    let res;
+    try {
+      res = await attempt(url, headers, o);
+      if (RETRY_UA.has(res.status) && !/vlc/i.test(headers.get('user-agent') || '')) {
+        const h2 = new Headers(headers); h2.set('user-agent', VLC_UA);
+        try {
+          const r2 = await attempt(url, h2, o);
+          if (r2.status < 400) { drop(res); res = r2; } else drop(r2);
+        } catch (e) { if (e.kind === 'aborted') { drop(res); throw e; } /* fica com a resposta original */ }
+      }
+    } catch (e) {
+      return e.kind === 'timeout' ? { err: 504, why: 'timeout' } : e.kind === 'aborted' ? { err: 499, why: 'aborted' } : { err: 502, why: 'net' };
+    }
+    const loc = res.headers.get('location');
+    if (res.status >= 300 && res.status < 400 && res.status !== 304 && loc) {
+      drop(res);
+      try { url = new URL(loc, url); } catch { return { err: 502, why: 'redirect' }; }
+      continue;
+    }
+    return { res, url };
+  }
+  return { err: 502, why: 'redirects' };
+}
+const failReply = (r) => reply(r.err === 403 ? 'Endereço não permitido' : r.err === 400 ? 'Endereço inválido' : r.err === 504 ? 'O servidor do canal não respondeu a tempo' : r.err === 499 ? 'Cancelado' : 'Servidor de origem indisponível', r.err, { 'x-asc-why': r.why });
+
+/** Lê o corpo inteiro até `ms`. Devolve os bytes, ou null se a conexão caiu antes de completar (tamanho diferente do prometido). */
+async function readFull(res, len, ms) {
+  const rd = res.body.getReader(), buf = new Uint8Array(len);
+  let n = 0, to = 0;
+  const kill = new Promise((_, rej) => { to = setTimeout(() => { try { rd.cancel(); } catch { /* ok */ } rej(new Error('slow')); }, ms); });
+  try {
+    for (;;) {
+      const { done, value } = await Promise.race([rd.read(), kill]);
+      if (done) break;
+      if (n + value.byteLength > len) return null;
+      buf.set(value, n); n += value.byteLength;
+    }
+  } catch { return null; } finally { clearTimeout(to); }
+  return n === len ? buf : null;
+}
+
 export async function onRequest({ request, env }) {
   if (request.method !== 'GET' && request.method !== 'HEAD') return reply('Método não permitido', 405, { allow: 'GET, HEAD' });
   if (request.headers.get('sec-fetch-site') !== 'same-origin') return reply('Acesso negado', 403);
+  const q = new URL(request.url).searchParams;
+
+  /* O player avisa que fechou o canal: cancela tudo o que ainda estiver aberto dele (sem ir ao provedor). */
+  if (q.has('release')) { gate(q.get('release'), null); return reply(null, 204); }
+
   let target;
-  try { target = new URL(new URL(request.url).searchParams.get('u')); } catch { return reply('Endereço inválido', 400); }
+  try { target = new URL(q.get('u')); } catch { return reply('Endereço inválido', 400); }
   if (!/^https?:$/.test(target.protocol) || target.username || target.password) return reply('Endereço inválido', 400);
   if (blockedHost(target.hostname) && !env?.ASC_ALLOW_PRIVATE) return reply('Endereço não permitido', 403);
 
+  const g = gate(q.get('c'), request.signal);
+  if (g.stale) return reply('Canal antigo', 409, { 'x-asc-why': 'stale' });
+  const slow = q.get('s') === '1', timed = q.has('c') || slow;
+  const ms = timed ? Number(env?.ASC_HEADER_MS) || (slow ? SLOW_MS : HEADER_MS) : 0;   // só pedidos de vídeo têm limite de espera (listas grandes podem demorar a começar)
+
   const headers = new Headers();
   for (const k of ['range', 'user-agent', 'accept', 'accept-language']) { const v = request.headers.get(k); if (v) headers.set(k, v); }
-  const dest0 = request.headers.get('sec-fetch-dest');
-  const go = (h) => fetch(target.href, { method: request.method, headers: h, redirect: 'manual', ...(dest0 === 'image' ? { cf: { cacheEverything: true, cacheTtl: 86400 } } : {}) });   // capas/logos ficam em cache do Cloudflare
-  let up;
-  try { up = await go(headers); } catch { return reply('Servidor de origem indisponível', 502); }
-  /* Muitos painéis IPTV recusam (401/403/461) quem não se identifica como player. Uma única segunda tentativa como VLC;
-     se também falhar, vale a resposta original. */
-  if (RETRY_UA.has(up.status) && !/vlc/i.test(headers.get('user-agent') || '')) {
-    const h2 = new Headers(headers); h2.set('user-agent', VLC_UA);
-    try {
-      const r2 = await go(h2);
-      if (r2.status < 400) { try { await up.body?.cancel(); } catch { /* ok */ } up = r2; } else { try { await r2.body?.cancel(); } catch { /* ok */ } }
-    } catch { /* fica com a resposta original */ }
-  }
+  headers.set('accept-encoding', 'identity');
+  const dest = request.headers.get('sec-fetch-dest');
+  const o = { method: request.method, signal: g.signal, ms, slow, timed, image: dest === 'image' };
 
-  const loc = up.headers.get('location');
-  if (up.status >= 300 && up.status < 400 && loc) {
-    try { return reply(null, 302, { location: wrap(new URL(loc, target).href) }); } catch { return reply('Redirecionamento inválido', 502); }
-  }
+  let opened = await open(target, headers, o, env);
+  if (opened.err) return failReply(opened);
+  let up = opened.res, finalUrl = opened.url;
 
   const ct = (up.headers.get('content-type') || '').toLowerCase().split(';')[0].trim();
   const len = Number(up.headers.get('content-length') || 0);
   const out = {};
   for (const k of ['content-range', 'accept-ranges']) { const v = up.headers.get(k); if (v) out[k] = v; }
 
-  if ((/mpegurl/.test(ct) || ct === 'text/plain' || /\.m3u8$/i.test(target.pathname)) && up.status === 200 && len < 5e6) {
+  if ((/mpegurl/.test(ct) || ct === 'text/plain' || /\.m3u8$/i.test(finalUrl.pathname)) && up.status === 200 && len < 5e6) {
     /* Playlist pequena (HLS): lê com limite de 5 MB. Se passar disso (lista IPTV enorme, ou tamanho desconhecido),
        segue em streaming sem juntar tudo na memória do Worker. */
     const rd = up.body.getReader(), parts = [];
@@ -83,21 +206,36 @@ export async function onRequest({ request, env }) {
     if (finished) {
       const text = new TextDecoder().decode(await new Blob(parts).arrayBuffer());
       const hls = text.startsWith('#EXTM3U') && text.includes('#EXT-X-');
-      return reply(request.method === 'HEAD' ? null : hls ? rewriteHls(text, target) : text, 200, { 'content-type': hls ? 'application/vnd.apple.mpegurl' : 'text/plain; charset=utf-8' });
+      return reply(request.method === 'HEAD' ? null : hls ? rewriteHls(text, finalUrl) : text, 200, { 'content-type': hls ? 'application/vnd.apple.mpegurl' : 'text/plain; charset=utf-8' });
     }
     const body = new ReadableStream({
       start(c) { for (const p of parts) c.enqueue(p); },
       async pull(c) { const { done, value } = await rd.read(); done ? c.close() : c.enqueue(value); },
       cancel() { return rd.cancel(); },
     });
-    const raw = MEDIA_CT.test(ct) || MEDIA_EXT.test(target.pathname) || request.headers.get('sec-fetch-dest') === 'video';
+    const raw = MEDIA_CT.test(ct) || MEDIA_EXT.test(finalUrl.pathname) || dest === 'video';
     return new Response(request.method === 'HEAD' ? null : body, { status: 200, headers: { ...SEC, 'content-type': raw ? 'application/octet-stream' : 'text/plain; charset=utf-8', 'cache-control': 'no-store' } });
   }
-  const dest = request.headers.get('sec-fetch-dest');
-  const media = MEDIA_CT.test(ct) || MEDIA_EXT.test(target.pathname) || dest === 'video' || dest === 'audio';   // servidores IPTV mandam tipos errados
+  const media = MEDIA_CT.test(ct) || MEDIA_EXT.test(finalUrl.pathname) || dest === 'video' || dest === 'audio';   // servidores IPTV mandam tipos errados
   const img = /^image\/(png|jpe?g|gif|webp|avif|bmp|x-icon)$/.test(ct);
-  if (len && !up.headers.get('content-encoding')) out['content-length'] = String(len);   // com compressão o tamanho muda
   const type = media ? (/^(video|audio)\//.test(ct) ? ct : 'application/octet-stream') : img ? ct : 'text/plain; charset=utf-8';
+
+  /* Trecho de vídeo (HLS) com tamanho conhecido: baixa inteiro aqui; se a conexão cair no meio, abre de novo (até 3 vezes). */
+  if (request.method === 'GET' && up.status === 200 && media && !request.headers.get('range') && dest !== 'video' && dest !== 'audio' && len > 0 && len <= SEG_MAX && !up.headers.get('content-encoding')) {
+    for (let a = 0; a < 3; a++) {
+      const got = await readFull(up, len, 25000);
+      if (got) return new Response(got, { status: 200, headers: { ...SEC, 'content-type': type, 'content-length': String(len), 'cache-control': 'no-store' } });
+      if (g.signal?.aborted || a === 2) break;
+      await sleep(200 * (a + 1));
+      opened = await open(target, headers, o, env);
+      if (opened.err) return failReply(opened);
+      up = opened.res;
+      if (up.status !== 200) return new Response(request.method === 'HEAD' ? null : up.body, { status: up.status, headers: { ...SEC, 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } });
+    }
+    return reply('Trecho incompleto', 502, { 'x-asc-why': 'body' });
+  }
+
+  if (len && !up.headers.get('content-encoding')) out['content-length'] = String(len);   // com compressão o tamanho muda
   return new Response(request.method === 'HEAD' ? null : up.body, {
     status: up.status,
     headers: { ...SEC, ...out, 'content-type': type, 'cache-control': img && up.status === 200 ? 'public, max-age=86400' : 'no-store' },

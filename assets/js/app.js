@@ -4,7 +4,7 @@ import * as player from './player.js';
 import { runSplash } from './splash.js';
 import { viaProxy } from './proxy.js';
 import { liveExt, accountProblem } from './account.js';
-import { catParts, buildCats } from './cats.js';
+import { catParts, buildCats, isLoop } from './cats.js';
 
 const $ = (s) => document.querySelector(s);
 const h = (t, a = {}, ...k) => {
@@ -234,7 +234,14 @@ async function accountWhy() {
   if (!ST.api) return '';
   try { return accountProblem(await ST.api.q('')); } catch { return ''; }
 }
+/* Devolve { m: mensagem, retry: vale tentar de novo sozinho? } */
 async function diagnose(url, title, err) {
+  const d = await diagnose0(url, title, err);
+  const denied = /HTTP (401|403|461)\b/.test(d), slot = d.startsWith('Limite de telas');
+  /* recusa (403) com a conta em dia costuma ser o provedor ainda segurando a tela do canal anterior: vale uma nova tentativa */
+  return { m: d, retry: slot ? 2 : denied && !/venceu|desativada|bloqueada|vencida/.test(d) ? 1 : 0 };
+}
+async function diagnose0(url, title, err) {
   const codec = err?.code === 4 || err?.name === 'NotSupportedError';   // atenção: o navegador também usa o código 4 quando o servidor responde erro HTTP
   const viaP = /^http:\/\//i.test(url), alt = url.replace(/\.m3u8?(\?.*)?$/i, '.ts$1');
   try {
@@ -259,7 +266,7 @@ async function diagnose(url, title, err) {
       : 'O servidor do canal bloqueia acesso de sites (CORS) ou está offline.';
   }
 }
-let playId = 0;
+let playId = 0, curCat = '';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /* Antes de tocar, confere no provedor se há tela livre. Se a tela anterior (ou a conexão extra que o navegador abre num filme)
    ainda não foi liberada, espera até ~20 s em vez de falhar. */
@@ -277,22 +284,23 @@ async function waitSlot(id) {
   return true;   // esperou bastante: tenta mesmo assim
 }
 async function play(title, url, kind, tries = 0) {
-  const id = ++playId;
+  const id = ++playId, slow = kind === 'live' && isLoop(title, curCat);   // canal 24 h / adulto: abre pelo .ts, espera mais, reconecta sozinho
   $('#plt').textContent = title; say('Carregando…'); if (!pl.open) pl.showModal();
   if (!(await waitSlot(id)) || id !== playId || !pl.open) return;
-  say('Carregando…');
-  const fail = (e) => diagnose(url, title, e).then((m) => {
+  say(slow ? 'Carregando… canais 24 horas e adultos podem demorar alguns segundos para abrir.' : 'Carregando…');
+  const fail = (e) => diagnose(url, title, e).then(({ m, retry }) => {
     if (id !== playId || !pl.open) return;
-    if (tries < 2 && m.startsWith('Limite de telas')) {
-      say(`${m} Tentando de novo em 8 segundos…`, true);
-      setTimeout(() => { if (id === playId && pl.open) play(title, url, kind, tries + 1); }, 8000);
+    if (tries < retry) {
+      const sec = retry === 2 ? 8 : 4;
+      say(`${m} Tentando de novo em ${sec} segundos…`, true);
+      setTimeout(() => { if (id === playId && pl.open) play(title, url, kind, tries + 1); }, sec * 1000);
     } else say(m, true);
   });
-  player.play(video, url, fail, kind).catch(fail);
+  player.play(video, url, fail, kind, { slow, onStatus: (t) => { if (id === playId && pl.open) say(t); } }).catch(fail);
 }
 video.addEventListener('playing', () => say(''));
 video.addEventListener('waiting', () => say('Carregando…'));
-pl.addEventListener('close', () => { playId++; player.stop(video); });
+pl.addEventListener('close', () => { playId++; player.stop(video); player.release(); });   // release: o proxy cancela o que sobrou e o provedor libera a tela
 $('#plx').onclick = () => pl.close();
 function showEps(c, list) {
   const box = $('#epl'), seasons = new Map();
@@ -301,6 +309,7 @@ function showEps(c, list) {
     h('button', { type: 'button', onclick: () => { $('#ep').close(); play(`${c.name} · T${s} E${e.e}`, e.url, 'series'); } }, `E${e.e} — ${e.title || 'Episódio'}`)))]) : [h('p', {}, 'Nenhum episódio disponível.')]));
 }
 async function open(c) {
+  curCat = c.cat || '';
   if (!c.sid && !c.eps) return play(c.name, c.url, c.kind);
   const d = $('#ep'), box = $('#epl'); $('#ept').textContent = c.name; d.showModal();
   if (c.eps) return showEps(c, c.eps);

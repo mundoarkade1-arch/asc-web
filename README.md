@@ -55,6 +55,18 @@ O player descobre o motivo real antes de mostrar a mensagem:
 - **Troca de canal rápida:** respostas atrasadas de uma tentativa antiga são ignoradas (`player.js`), e erros fatais de mídia do hls.js ganham uma recuperação antes de passar ao próximo método.
 - Logos e capas passam pelo cache do Cloudflare (24 h).
 
+## Canais 24 horas, adultos e troca de canal (lógica do ASC DESK)
+
+Trazido do aplicativo de Windows, onde resolveu canais 24 h / adultos travando e o erro "no terceiro canal já não abre":
+
+- **Um canal por vez.** Cada canal aberto manda um número crescente (`c=<sessão>.<n>`) junto com todos os pedidos de vídeo. Quando o proxy recebe um número maior, **cancela tudo** do canal anterior; pedido atrasado de um canal já trocado é recusado sem sair para a internet. Ao fechar o player, o site avisa o proxy (`/proxy?release=`) para soltar o que sobrou. Servidores com 1 ou 2 telas por login deixam de recusar (403) o canal novo porque o antigo ficou pendurado, o que também explica filmes e séries dando 403 depois de assistir canais.
+- **Canais lentos (24 h / adultos).** Detectados pelo nome/categoria (`24 horas`, `24h`, `24/7`, `loop`, `maratona`, `adulto`, `xxx`, `+18`...). Abrem pelo **.ts primeiro** (depois .m3u8), o proxy espera 20 s e repete uma vez, o buffer inicial é maior e o hls.js usa o perfil paciente. O formato que abriu fica lembrado por canal.
+- **Canal ao vivo não desiste.** Depois de abrir, se cair, aparece "Tentando reconectar… (tentativa n)" e ele reabre sozinho (espera 2 → 4 → 8 → 15 → 20 s, alternando .ts/.m3u8). Se a imagem congelar, o vigia recupera (hls.js/mpegts.js) e, se não voltar, reconecta. O estabilizador toca a 0,92x/0,97x para reconstruir o estoque de vídeo em vez de travar.
+- **Proxy.** Segue os redirecionamentos do provedor sozinho (mantendo `Range`, revalidando o host a cada passo e usando o endereço final nos links da playlist HLS), repete trechos HLS que caem no meio e tenta como VLC se o servidor recusar o navegador. Respostas de erro do próprio proxy trazem `x-asc-error` e `x-asc-why` (`timeout`, `net`, `stale`, `body`...).
+- **Filme/série com 403.** Se o provedor recusar com a conta em dia, o site espera 4 s e tenta de novo uma vez antes de mostrar o erro (8 s e duas vezes no caso de "limite de telas").
+
+Limite: o "um canal por vez" fica na memória do Worker, por sessão. Se o Cloudflare atender o mesmo usuário em outra instância, o cancelamento ainda vem do fechamento da conexão do navegador. Para testar: `node --test tests/*.mjs`.
+
 ## Categorias, busca e favoritos
 - Cada aba tem a barra de busca, o botão **Categorias** (abre uma janela com busca e todas as categorias) e atalhos rápidos por assunto.
 - As categorias são agrupadas **por assunto** (`assets/js/cats.js`). TV ao vivo: Jogos do dia, Canais abertos, Documentários, Novelas, Filmes e séries, Esportes, Notícias, Infantil, Música, Outros canais e, por último, Rádio e Adultos. Filmes e Séries: Lançamentos primeiro, adulto por último. Dentro de cada assunto, BR vem primeiro. Para mudar a ordem, edite a lista `LIVE` em `cats.js`.

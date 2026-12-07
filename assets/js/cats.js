@@ -45,3 +45,12 @@ export function buildCats(items, kind = 'live') {
   for (const g of groups) g.cats.sort((a, b) => br(a.prefix) - br(b.prefix) || a.label.localeCompare(b.label, 'pt-BR', { numeric: true }));
   return groups;
 }
+
+/* Canais 24 h e adultos rodam numa fila de arquivos em loop no servidor (um filme/episódio atrás do outro). Muitos só montam a fila
+   quando chega o 1º pedido (demoram para começar) e trocam de arquivo no meio. O player trata esses canais de outro jeito
+   (.ts primeiro, mais paciência, reconexão automática). Mesma regra do ASC DESK. */
+const nz = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+const LOOP = /(^|[^a-z0-9])(24 ?(h|hs|hr|hrs|horas?)|24[\/x -]?7|loop|maratona)($|[^a-z0-9])/;
+const ADULT_NAME = /(^|[^a-z0-9])(xxx|playboy|sextreme|penthouse|brazzers|hustler|porn[oa]?|hentai|sexy ?hot|\+ ?18|18 ?\+)($|[^a-z0-9])/;
+export const isAdult = (cat, name = '') => ADULT.test(String(cat || '')) || ADULT_NAME.test(nz(name));
+export const isLoop = (name, cat) => isAdult(cat, name) || LOOP.test(nz(`${cat || ''} ${name || ''}`));

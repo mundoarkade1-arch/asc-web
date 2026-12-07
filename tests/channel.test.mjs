@@ -1,0 +1,81 @@
+// Rodar: node --test tests/channel.test.mjs
+// Lógica trazida do ASC DESK: um canal por vez, canal lento (24 h / adulto), repetição de trecho, redirecionamento interno.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import { onRequest, gate } from '../functions/proxy.js';
+
+let srv, base, hits = {};
+const env = { ASC_ALLOW_PRIVATE: '1', ASC_HEADER_MS: '150' };
+const SEG = Buffer.from('0123456789');
+before(async () => {
+  srv = http.createServer((q, r) => {
+    const u = new URL(q.url, 'http://x'); hits[u.pathname] = (hits[u.pathname] || 0) + 1;
+    if (u.pathname === '/live.ts') { r.setHeader('content-type', 'video/mp2t'); r.write('A'); const t = setInterval(() => r.write('B'), 20); r.on('close', () => { clearInterval(t); hits.closed = (hits.closed || 0) + 1; }); }   // fluxo ao vivo sem fim
+    else if (u.pathname === '/lento') { if (hits['/lento'] === 1) return; r.end('ok'); }                                  // 1º pedido nunca responde
+    else if (u.pathname === '/seg.ts') {                                                                                    // 1ª resposta cai no meio
+      r.setHeader('content-type', 'video/mp2t'); r.setHeader('content-length', '10');
+      if (hits['/seg.ts'] === 1) { r.write(SEG.subarray(0, 4)); setTimeout(() => r.destroy(), 20); } else r.end(SEG);
+    }
+    else if (u.pathname === '/r1') { r.statusCode = 302; r.setHeader('location', '/dir/r2.m3u8'); r.end(); }
+    else if (u.pathname === '/dir/r2.m3u8') { r.setHeader('content-type', 'application/vnd.apple.mpegurl'); r.end('#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\nseg.ts\n'); }
+    else if (u.pathname === '/movie.mp4') { const rg = q.headers.range; r.setHeader('content-type', 'video/mp4'); if (rg) { r.statusCode = 206; r.setHeader('content-range', 'bytes 0-3/10'); r.end('abcd'); } else r.end('abcdefghij'); }
+    else { r.statusCode = 404; r.end('x'); }
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r)); base = `http://127.0.0.1:${srv.address().port}`;
+});
+after(() => srv.close());
+const call = (path, qs = '', headers = {}) =>
+  onRequest({ request: new Request('https://site.test/proxy?u=' + encodeURIComponent(base + path) + qs, { headers: { 'sec-fetch-site': 'same-origin', ...headers } }), env });
+
+test('um canal por vez: abrir o canal 2 cancela o fluxo aberto do canal 1', async () => {
+  const a = await call('/live.ts', '&c=aaaaaa01.1');
+  assert.equal(a.status, 200);
+  const rd = a.body.getReader(); await rd.read();
+  const b = await call('/movie.mp4', '&c=aaaaaa01.2');          // número maior: cancela tudo do canal anterior
+  assert.equal(b.status, 200);
+  await assert.rejects(async () => { for (let k = 0; k < 200; k++) { const { done } = await rd.read(); if (done) throw new Error('fim'); } });
+  await b.body.cancel();
+});
+test('pedido atrasado de um canal já trocado é recusado sem ir ao provedor', async () => {
+  await call('/movie.mp4', '&c=bbbbbb02.5').then((r) => r.body.cancel());
+  const before = hits['/movie.mp4'];
+  const old = await call('/movie.mp4', '&c=bbbbbb02.4');
+  assert.equal(old.status, 409); assert.equal(old.headers.get('x-asc-why'), 'stale'); assert.equal(hits['/movie.mp4'], before);
+});
+test('sessões diferentes não se atrapalham', async () => {
+  const a = await call('/live.ts', '&c=cccccc03.1'); const rd = a.body.getReader(); await rd.read();
+  await call('/movie.mp4', '&c=dddddd04.9').then((r) => r.body.cancel());   // outra sessão trocando de canal
+  const { done } = await rd.read(); assert.equal(done, false);               // o fluxo da primeira segue
+  await rd.cancel();
+});
+test('release (player fechou o canal) cancela o que ficou aberto', async () => {
+  const a = await call('/live.ts', '&c=eeeeee05.1'); const rd = a.body.getReader(); await rd.read();
+  const rel = await onRequest({ request: new Request('https://site.test/proxy?release=eeeeee05.2', { headers: { 'sec-fetch-site': 'same-origin' } }), env });
+  assert.equal(rel.status, 204);
+  await assert.rejects(async () => { for (let k = 0; k < 200; k++) { const { done } = await rd.read(); if (done) throw new Error('fim'); } });
+  assert.equal((await onRequest({ request: new Request('https://site.test/proxy?release=x.1'), env })).status, 403);   // só do próprio site
+});
+test('gate: sem número, ou número inválido, não restringe nada', () => {
+  assert.equal(gate('', undefined).stale, undefined); assert.equal(gate('lixo', undefined).stale, undefined);
+  assert.equal(gate('ffffff06.3', undefined).stale, undefined); assert.equal(gate('ffffff06.2', undefined).stale, true); assert.equal(gate('ffffff06.3', undefined).stale, undefined);
+});
+test('sem espera: pedido de vídeo que o servidor não responde dá 504; canal lento (s=1) repete uma vez e abre', async () => {
+  hits['/lento'] = 0;
+  const lento = await call('/lento', '&c=gggggg07.1&s=1'); assert.equal(lento.status, 200); assert.equal(await lento.text(), 'ok'); assert.equal(hits['/lento'], 2);
+  hits['/lento'] = 0;
+  const normal = await call('/lento', '&c=gggggg07.2'); assert.equal(normal.status, 504); assert.equal(normal.headers.get('x-asc-why'), 'timeout'); assert.equal(normal.headers.get('x-asc-error'), '1');
+});
+test('trecho que cai no meio é baixado de novo e chega inteiro', async () => {
+  hits['/seg.ts'] = 0;
+  const r = await call('/seg.ts', '&c=hhhhhh08.1'); assert.equal(r.status, 200);
+  assert.equal(await r.text(), '0123456789'); assert.equal(hits['/seg.ts'], 2); assert.equal(r.headers.get('content-length'), '10');
+});
+test('playlist depois de redirecionamento: trechos relativos usam o endereço FINAL', async () => {
+  const t = await (await call('/r1')).text();
+  assert.ok(t.includes('/proxy?u=' + encodeURIComponent(base + '/dir/seg.ts')), t);
+});
+test('filme com Range segue em streaming (206) e não é bufferizado', async () => {
+  const r = await call('/movie.mp4', '&c=iiiiii09.1', { range: 'bytes=0-3', 'sec-fetch-dest': 'video' });
+  assert.equal(r.status, 206); assert.equal(await r.text(), 'abcd');
+});
