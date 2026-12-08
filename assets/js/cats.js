@@ -1,7 +1,13 @@
-// Organização das categorias por assunto, na ordem que o usuário quer: Jogos do dia, Canais abertos, Documentários,
-// Novelas, Filmes e séries, Esportes... e por último Rádio e Adultos. Em Filmes/Séries: Lançamentos primeiro, adulto por último.
+// Organização das categorias por assunto. TV ao vivo: Jogos do dia, Canais abertos, Canais 24 horas, Documentários, Novelas, Filmes e séries,
+// Esportes... e por último Rádio e Adultos. Filmes/Séries: Lançamentos primeiro, depois Streamings e gêneros, adulto por último.
+const nz = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const ADULT = /adult|xxx|\+\s?18|18\s?\+|porn|er[óo]tic|sexo/i;
 const RADIO = /r[aá]dio|radio/i;
+/* "24 horas", "24h", "24hs", "24/7"... escrito no nome da categoria ou do canal. */
+const H24_SRC = '(^|[^a-z0-9])(24 ?(h|hs|hr|hrs|horas?)|24[\\/x -]?7)(?![a-z0-9])';
+const H24 = new RegExp(H24_SRC, 'i'), H24_ALL = new RegExp(H24_SRC, 'gi');
+export const is24h = (s) => H24.test(String(s || ''));
+const SEC24 = 'Canais 24 horas';
 const LIVE = [
   ['Jogos do dia', /jogos?\s*(do\s*)?dia|jogos?\s*de\s*hoje|jogos?\s*ao\s*vivo|eventos?|ppv|rodada/i],
   ['Canais abertos', /abert/i],
@@ -13,21 +19,63 @@ const LIVE = [
   ['Infantil', /infantil|kids|crian[cç]a|desenho|cartoon/i],
   ['Música', /m[uú]sica|music|clipe/i],
 ];
-const VOD = [['Lançamentos', /lan[cç]amento|novidade|estreia|\bnew\b/i]];
+/* Filmes e séries: os padrões olham o texto sem acento e só no começo de palavra ("animação" não vira "ação"). */
+const VOD = [
+  ['Lançamentos', /(^|[^a-z])(lancamento|novidade|estreia|recente|new($|[^a-z]))/],
+  ['Streamings', /netflix|disney|prime ?video|amazon|globoplay|apple ?tv|paramount|crunchyroll|discovery|(^|[^a-z])(hbo|max|telecine|youtube|peacock|hulu)($|[^a-z])/],
+  ['Ação e aventura', /(^|[^a-z])(acao|aventura|action|adventure|guerra|faroeste|western|heroi|super ?heroi)/],
+  ['Terror e suspense', /(^|[^a-z])(terror|horror|suspense|thriller|misterio|crime|policial)/],
+  ['Comédia', /(^|[^a-z])(comedia|comedy|humor|stand ?up)/],
+  ['Drama', /(^|[^a-z])(drama|biografia)/],
+  ['Romance', /(^|[^a-z])(romance|romantic)/],
+  ['Ficção e fantasia', /(^|[^a-z])(ficcao|fantasia|sci ?fi|fantasy)/],
+  ['Animação e infantil', /(^|[^a-z])(animacao|animation|infantil|kids|crianca|desenho|cartoon|familia)/],
+  ['Documentários', /(^|[^a-z])(document)/],
+  ['Nacionais', /(^|[^a-z])(nacional|nacionais|brasil|brazil|br)($|[^a-z])/],
+];
+const SERIES_EXTRA = [
+  ['Lançamentos', VOD[0][1]],
+  ['Novelas e doramas', /(^|[^a-z])(novela|dorama|k ?drama)/],
+  ['Animes', /(^|[^a-z])(anime)/],
+];
+const VOD_LISTS = { movie: VOD, series: [...SERIES_EXTRA, ...VOD.slice(1)] };
+const FALLBACK = { live: 'Outros canais', movie: 'Outras categorias', series: 'Outras categorias' };
 
 export function catParts(cat) {
-  const t = String(cat || '').trim();
-  const m = /^([^|»>/]{1,14}?)\s*[|»>/]+\s*(\S.*)$/.exec(t);
-  return m ? { prefix: m[1].trim().toUpperCase(), label: m[2].trim() } : { prefix: '', label: t || 'Geral' };
+  const t = String(cat || '').trim().replace(/(\d)\/(\d)/g, '$1\u2215$2');   // "24/7" não é separador de prefixo
+  const m = /^([^|»>/]{1,14}?)\s*[|»>/]+\s*(\S.*)$/.exec(t), back = (x) => x.replace(/\u2215/g, '/');
+  return m ? { prefix: back(m[1].trim()).toUpperCase(), label: back(m[2].trim()) } : { prefix: '', label: back(t) || 'Geral' };
 }
 
 /** Em qual assunto a categoria cai. kind: 'live' | 'movie' | 'series'. */
 export function sectionOf(cat, kind = 'live') {
-  const list = kind === 'live' ? LIVE : VOD;
-  if (ADULT.test(cat)) return { name: 'Adultos', rank: 1002 };
-  if (kind === 'live' && RADIO.test(cat)) return { name: 'Rádio', rank: 1001 };
-  const i = list.findIndex(([, re]) => re.test(cat));
-  return i > -1 ? { name: list[i][0], rank: i } : { name: kind === 'live' ? 'Outros canais' : 'Categorias', rank: 500 };
+  const raw = String(cat || '');
+  if (ADULT.test(raw)) return { name: 'Adultos', rank: 1002 };
+  if (kind === 'live') {
+    if (RADIO.test(raw)) return { name: 'Rádio', rank: 1001 };
+    if (is24h(raw)) return { name: SEC24, rank: 1.5 };   // todos os "24 horas" numa zona só, antes de cair em "Filmes e séries" etc.
+    const i = LIVE.findIndex(([, re]) => re.test(raw));
+    return i > -1 ? { name: LIVE[i][0], rank: i < 2 ? i : i + 1 } : { name: FALLBACK.live, rank: 500 };
+  }
+  const list = VOD_LISTS[kind] || VOD, t = nz(raw), i = list.findIndex(([, re]) => re.test(t));
+  return i > -1 ? { name: list[i][0], rank: i } : { name: FALLBACK[kind] || FALLBACK.movie, rank: 500 };
+}
+
+/** Tira "24 horas" do nome de uma categoria que já está na zona 24 horas ("24H | FILMES" -> "FILMES"). */
+const clean24 = (s) => s.replace(H24_ALL, '$1').replace(/^[\s\-–—:|»>/]+|[\s\-–—:|»>/]+$/g, '').replace(/\s{2,}/g, ' ').trim() || s;
+
+/** Canais ao vivo com "24 horas" escrito no NOME, mas numa categoria que não diz isso (ex.: "FILMES"), vão para a zona 24 horas.
+ *  Entram na subcategoria 24 h de mesmo nome se ela existir ("24H FILMES"); senão criam "24 HORAS | FILMES". A categoria original fica
+ *  em cat0 (favoritos). Pode rodar de novo sem efeito. */
+export function group24h(list) {
+  const key = (cat) => nz(clean24(catParts(cat).label)), known = new Map();
+  for (const c of list) if (is24h(c.cat) && !ADULT.test(c.cat) && !RADIO.test(c.cat)) { const k = key(c.cat); if (!known.has(k)) known.set(k, c.cat); }
+  for (const c of list) {
+    if (is24h(c.cat) || RADIO.test(c.cat || '') || !is24h(c.name) || isAdult(c.cat, c.name)) continue;
+    const k = nz(catParts(c.cat).label);
+    c.cat0 = c.cat; c.cat = known.get(k) || `24 HORAS | ${catParts(c.cat).label}`;
+  }
+  return list;
 }
 
 /** Recebe os itens (cada um com .cat) e devolve seções [{name, count, cats:[{cat,label,prefix,count}]}] já ordenadas. */
@@ -36,7 +84,8 @@ export function buildCats(items, kind = 'live') {
   for (const c of items) counts.set(c.cat, (counts.get(c.cat) || 0) + 1);
   const by = new Map();
   for (const [cat, count] of counts) {
-    const { prefix, label } = catParts(cat), s = sectionOf(cat, kind);
+    let { prefix, label } = catParts(cat); const s = sectionOf(cat, kind);
+    if (s.name === SEC24) { label = clean24(label); if (/^24/.test(prefix)) prefix = ''; }
     let g = by.get(s.name); if (!g) by.set(s.name, g = { name: s.name, rank: s.rank, count: 0, cats: [] });
     g.cats.push({ cat, label, prefix, count }); g.count += count;
   }
@@ -49,7 +98,6 @@ export function buildCats(items, kind = 'live') {
 /* Canais 24 h e adultos rodam numa fila de arquivos em loop no servidor (um filme/episódio atrás do outro). Muitos só montam a fila
    quando chega o 1º pedido (demoram para começar) e trocam de arquivo no meio. O player trata esses canais de outro jeito
    (.ts primeiro, mais paciência, reconexão automática). Mesma regra do ASC DESK. */
-const nz = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const LOOP = /(^|[^a-z0-9])(24 ?(h|hs|hr|hrs|horas?)|24[\/x -]?7|loop|maratona)($|[^a-z0-9])/;
 const ADULT_NAME = /(^|[^a-z0-9])(xxx|playboy|sextreme|penthouse|brazzers|hustler|porn[oa]?|hentai|sexy ?hot|\+ ?18|18 ?\+)($|[^a-z0-9])/;
 export const isAdult = (cat, name = '') => ADULT.test(String(cat || '')) || ADULT_NAME.test(nz(name));

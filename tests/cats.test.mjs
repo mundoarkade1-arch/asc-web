@@ -1,7 +1,7 @@
 // Rodar: node --test tests/cats.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { catParts, buildCats, sectionOf } from '../assets/js/cats.js';
+import { catParts, buildCats, sectionOf, is24h, group24h } from '../assets/js/cats.js';
 
 test('separa prefixo e nome da categoria', () => {
   assert.deepEqual(catParts('BR | FILMES'), { prefix: 'BR', label: 'FILMES' });
@@ -16,8 +16,53 @@ test('TV ao vivo: ordem Jogos do dia, Abertos, Documentários, Novelas, Filmes e
   assert.deepEqual(g.map((x) => x.name), ['Jogos do dia', 'Canais abertos', 'Documentários', 'Novelas', 'Filmes e séries', 'Esportes', 'Infantil', 'Outros canais', 'Rádio', 'Adultos']);
 });
 test('Filmes/Séries: lançamentos primeiro, adulto por último; BR vem antes dentro da seção', () => {
-  const g = buildCats([{ cat: 'Ação' }, { cat: 'LANÇAMENTOS 2026' }, { cat: 'XXX Adulto' }, { cat: 'US | Drama' }, { cat: 'BR | Drama' }], 'movie');
-  assert.deepEqual(g.map((x) => x.name), ['Lançamentos', 'Categorias', 'Adultos']);
-  assert.deepEqual(g[1].cats.map((x) => x.cat), ['BR | Drama', 'Ação', 'US | Drama']);
-  assert.equal(sectionOf('Rádio Jovem', 'movie').name, 'Categorias');
+  const g = buildCats([{ cat: 'Ação' }, { cat: 'LANÇAMENTOS 2026' }, { cat: 'XXX Adulto' }, { cat: 'US | Drama' }, { cat: 'BR | Drama' }, { cat: 'Cursos' }], 'movie');
+  assert.deepEqual(g.map((x) => x.name), ['Lançamentos', 'Ação e aventura', 'Drama', 'Outras categorias', 'Adultos']);
+  assert.deepEqual(g[2].cats.map((x) => x.cat), ['BR | Drama', 'US | Drama']);
+  assert.equal(sectionOf('Rádio Jovem', 'movie').name, 'Outras categorias');
+});
+test('Filmes/Séries: agrupa por gênero e streaming; "animação" não vira "ação"', () => {
+  const nome = (c, k = 'movie') => sectionOf(c, k).name;
+  assert.equal(nome('ANIMAÇÃO'), 'Animação e infantil');
+  assert.equal(nome('BR | AÇÃO'), 'Ação e aventura');
+  assert.equal(nome('NETFLIX'), 'Streamings');
+  assert.equal(nome('Terror / Suspense'), 'Terror e suspense');
+  assert.equal(nome('Documentários'), 'Documentários');
+  assert.equal(nome('Doramas', 'series'), 'Novelas e doramas');
+  assert.equal(nome('Animes', 'series'), 'Animes');
+  assert.equal(nome('Doramas', 'movie'), 'Outras categorias');
+});
+test('Canais 24 horas: tudo que diz 24 horas / 24h / 24/7 fica numa zona só, mesmo se disser filmes, séries ou desenhos', () => {
+  for (const c of ['24H FILMES', 'BR | 24 HORAS SÉRIES', '24h | Desenhos', 'FILMES 24HS', 'Esportes 24/7', '24horas Variedades']) assert.equal(sectionOf(c, 'live').name, 'Canais 24 horas', c);
+  for (const c of ['Filmes', 'BR | Séries', 'Canais 2024 Abertos', 'Rádio 24h', 'Adultos 24h']) assert.notEqual(sectionOf(c, 'live').name, 'Canais 24 horas', c);
+  assert.equal(sectionOf('Adultos 24h', 'live').name, 'Adultos');
+  assert.equal(sectionOf('Rádio 24h', 'live').name, 'Rádio');
+  assert.equal(sectionOf('24H FILMES', 'movie').name, 'Outras categorias');   // só vale para TV ao vivo
+  assert.ok(is24h('24 HORAS FILMES') && is24h('Telecine 24h') && !is24h('Canal 124 hits') && !is24h('Filmes'));
+});
+test('Canais 24 horas: subcategorias com o nome da própria lista, sem repetir "24 horas"; fica depois de Canais abertos', () => {
+  const cats = ['BR | FILMES E SÉRIES', 'CANAIS ABERTOS', 'BR | 24H FILMES', '24 HORAS SÉRIES', '24H | DESENHOS', 'ESPORTES 24/7'];
+  const g = buildCats(cats.map((cat) => ({ cat })), 'live');
+  assert.deepEqual(g.map((x) => x.name), ['Canais abertos', 'Canais 24 horas', 'Filmes e séries']);
+  const z = g[1];
+  assert.deepEqual(z.cats.map((x) => x.label), ['FILMES', 'DESENHOS', 'ESPORTES', 'SÉRIES']);   // BR primeiro, depois ordem alfabética
+  assert.equal(z.cats.find((x) => x.label === 'DESENHOS').prefix, '');                          // "24H" não é país
+  assert.equal(z.count, 4);
+  assert.equal(g[2].count, 1);                                                                   // "24H FILMES" não entra mais em Filmes e séries
+});
+test('canal com "24 horas" no nome, numa categoria comum, vai para a zona 24 horas (sem mexer em adulto, rádio ou o que já está lá)', () => {
+  const l = group24h([
+    { name: 'Cine Clássicos 24h', cat: 'BR | FILMES' }, { name: 'Globo', cat: 'CANAIS ABERTOS' }, { name: 'Adulto 24 horas', cat: 'ADULTOS' },
+    { name: 'Rádio Alfa 24h', cat: 'RÁDIOS' }, { name: 'Cartoon 24 horas', cat: '24H | DESENHOS' },
+  ]);
+  assert.deepEqual(l.map((c) => c.cat), ['24 HORAS | FILMES', 'CANAIS ABERTOS', 'ADULTOS', 'RÁDIOS', '24H | DESENHOS']);
+  assert.equal(l[0].cat0, 'BR | FILMES');
+  group24h(l); assert.equal(l[0].cat, '24 HORAS | FILMES');                                      // rodar de novo não muda nada
+  assert.equal(buildCats(l, 'live').find((x) => x.name === 'Canais 24 horas').cats.length, 2);
+});
+test('canal movido por nome entra na subcategoria 24 h de mesmo nome, sem criar uma segunda "FILMES"', () => {
+  const l = group24h([{ name: 'Cine A 24h', cat: 'BR | 24H FILMES' }, { name: 'Sessão 24 horas', cat: 'FILMES' }, { name: 'Zoo 24h', cat: 'Animais' }]);
+  assert.deepEqual(l.map((c) => c.cat), ['BR | 24H FILMES', 'BR | 24H FILMES', '24 HORAS | Animais']);
+  const z = buildCats(l, 'live').find((x) => x.name === 'Canais 24 horas');
+  assert.deepEqual(z.cats.map((x) => [x.label, x.count]), [['FILMES', 2], ['Animais', 1]]);
 });
