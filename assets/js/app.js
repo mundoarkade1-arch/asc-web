@@ -225,7 +225,7 @@ function browse(tab, start, m) {
     sugg.hidden = !hit.length;
   }
   const rail = (x) => h('section', {}, h('div', { class: 'rowh' }, h('h2', {}, x.label, x.prefix ? h('small', { class: 'pfx' }, x.prefix) : ''),
-    h('button', { class: 'link', type: 'button', onclick: () => { pick(x.cat); dockBox.scrollIntoView({ block: 'start' }); } }, `Ver tudo · ${fmt(x.count)}`)), h('div', { class: 'rail' }, ...(byCat().get(x.cat) || []).slice(0, 24).map(card)));
+    h('button', { class: 'link', type: 'button', onclick: () => { pick(x.cat); dockBox.scrollIntoView({ block: 'start' }); } }, `Ver tudo · ${fmt(x.count)}`)), h('div', { class: 'grid ' + tab }, ...(byCat().get(x.cat) || []).slice(0, 24).map(card)));   // um bloco embaixo do outro, sem deslizar para o lado
   function fill() {
     suggest();
     const sec = secOf();
