@@ -81,7 +81,15 @@ Os canais passam pelo mesmo proxy e abrem, então quando só os filmes dão 403 
 2. se ainda for recusado, procura o endereço do mesmo filme/episódio na **lista do próprio servidor** (`get.php`, a que o DESK usa; alguns provedores entregam o filme em outro servidor, porta ou extensão) e toca com ele (`assets/js/vodfix.js`; lê a lista aos poucos e para ao achar);
 3. por fim espera 4 s e tenta de novo (a tela pode estar presa) antes de mostrar o erro.
 
-A mensagem final diz **qual servidor recusou** e depois de quantos redirecionamentos (`x-asc-final` / `x-asc-hops` / `x-asc-ua` no proxy). Se o servidor de filmes bloquear os IPs do Cloudflare de vez, nada no site resolve: use endereço https do provedor ou o app.
+A mensagem final diz **qual servidor recusou** e depois de quantos redirecionamentos (`x-asc-final` / `x-asc-hops` / `x-asc-ua` no proxy). Se o servidor de filmes bloquear os IPs do Cloudflare de vez, o proxy não tem como contornar.
+
+**Plano B (botões sob a mensagem, só em filme/série):** como o bloqueio é do proxy e não do aparelho, o site oferece abrir o filme **sem o proxy**:
+- **Abrir direto no navegador:** abre o endereço do filme em outra aba. O aparelho do usuário acessa o servidor com o IP dele; abrir em aba não sofre o bloqueio de conteúdo misto (que só vale para vídeo dentro de página https). `.mp4` toca; `.mkv` toca se o codec for suportado, senão o navegador baixa.
+- **Baixar para o VLC (.m3u):** baixa uma lista de um item só para abrir no VLC.
+- **Copiar endereço:** para colar em "Abrir fluxo de rede" do VLC ou em outro player.
+- O endereço leva usuário e senha (é o do próprio usuário, só vai ao aparelho dele). Não é registrado em lugar nenhum.
+- A busca no `get.php` ficou limitada a 25 s (antes 90 s) e não se repete na nova tentativa, que era a maior espera da tela "Procurando o endereço na lista do servidor…". Os botões aparecem já nessa espera.
+- Código: `extActions` em `assets/js/app.js`, `m3uText` / `m3uName` / `openable` em `assets/js/vodfix.js`.
 
 ## Categorias, busca e favoritos
 - Cada aba tem a barra de busca, o botão **Categorias** (abre uma janela com busca e todas as categorias) e atalhos rápidos por assunto.
