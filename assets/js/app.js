@@ -15,6 +15,7 @@ const h = (t, a = {}, ...k) => {
 };
 const KIND = { live: 'TV ao vivo', movie: 'Filmes', series: 'Séries' };
 const ST = { items: { live: [], movie: [], series: [] }, tab: 'home', sess: null, api: null, fav: new Set(), cats: {} };
+let catIdx = null, NOW = null;   // catIdx: itens de cada categoria (para Anterior/Próximo); NOW: o que está tocando
 const safe = (u, p = ['https:']) => { try { const x = new URL(u); return p.includes(x.protocol) && !x.username && !x.password ? x.href : ''; } catch { return ''; } };
 const HTTP = ['https:', 'http:'];
 const isImg = (u) => !!safe(u, HTTP);
@@ -81,6 +82,7 @@ const loadM3U = (text) => sortKinds(parseM3U(text));
 const ckey = (x) => `cat:${x.base}|${x.u}`;
 const total = (it) => it.live.length + it.movie.length + it.series.length;
 function apply(items) {
+  catIdx = null;
   group24h(items.live);   // canais com "24 horas" no nome vão para a zona Canais 24 horas
   ST.items = items;
   ST.cats = { live: buildCats(items.live, 'live'), movie: buildCats(items.movie, 'movie'), series: buildCats(items.series, 'series') };
@@ -352,8 +354,16 @@ function showEps(c, list) {
   box.replaceChildren(...(list.length ? [...seasons].flatMap(([s, eps]) => [h('h3', {}, `Temporada ${s}`), h('div', { class: 'eps' }, ...eps.map((e) =>
     h('button', { type: 'button', onclick: () => { $('#ep').close(); play(`${c.name} · T${s} E${e.e}`, e.url, 'series'); } }, `E${e.e} — ${e.title || 'Episódio'}`)))]) : [h('p', {}, 'Nenhum episódio disponível.')]));
 }
+/* Anterior/Próximo: os itens da mesma categoria, na ordem da lista (só TV ao vivo e filmes; série abre a lista de episódios). */
+const peers = (c) => {
+  if (!catIdx) { catIdx = {}; for (const k of ['live', 'movie']) { const m = new Map(); for (const x of ST.items[k]) (m.get(x.cat) || m.set(x.cat, []).get(x.cat)).push(x); catIdx[k] = m; } }
+  return catIdx[c.kind]?.get(c.cat) || [];
+};
+const stepTo = (d) => { if (!NOW) return; const a = peers(NOW), i = a.indexOf(NOW); if (a.length > 1 && i > -1) open(a[(i + d + a.length) % a.length]); };
+$('#plp').onclick = () => stepTo(-1); $('#pln').onclick = () => stepTo(1);
 async function open(c) {
-  curCat = c.cat || '';
+  curCat = c.cat || ''; NOW = c;
+  $('#plp').hidden = $('#pln').hidden = peers(c).length < 2;
   if (!c.sid && !c.eps) return play(c.name, c.url, c.kind);
   const d = $('#ep'), box = $('#epl'); $('#ept').textContent = c.name; d.showModal();
   if (c.eps) return showEps(c, c.eps);
