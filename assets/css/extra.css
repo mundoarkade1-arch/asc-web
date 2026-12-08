@@ -1,0 +1,2 @@
+/* Painel de detalhes da reprodução (toque no título do canal, ou tecla i). */
+.dbg{position:absolute;left:16px;top:84px;margin:0;padding:10px 12px;border-radius:10px;background:#000c;color:#efe9de;font:12px/1.6 ui-monospace,Consolas,monospace;pointer-events:none;z-index:3;white-space:pre}.dbg[hidden]{display:none}#plt{cursor:pointer}

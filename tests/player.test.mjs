@@ -1,7 +1,7 @@
 // Rodar: node --test tests/player.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { plan, bufRate } from '../assets/js/player.js';
+import { plan, bufRate, info, preload } from '../assets/js/player.js';
 import { viaProxy, tagProxy, newToken } from '../assets/js/proxy.js';
 import { isLoop, isAdult } from '../assets/js/cats.js';
 
@@ -37,6 +37,17 @@ test('token do canal: só em servidor http (proxy); sempre crescente; trechos HL
   assert.equal(viaProxy('http://x/a.ts', { c: 's.1', s: true }), '/proxy?u=' + encodeURIComponent('http://x/a.ts') + '&s=1&c=s.1');
   assert.equal(tagProxy('/proxy?u=abc', { c: 's.1' }), '/proxy?u=abc&c=s.1'); assert.equal(tagProxy('/proxy?u=abc&c=s.0', { c: 's.1' }), '/proxy?u=abc&c=s.0'); assert.equal(tagProxy('https://x/y', { c: 's.1' }), 'https://x/y');
 });
-test('estabilizador: toca mais devagar quando o estoque está baixo', () => {
-  assert.equal(bufRate(1, 4), 0.92); assert.equal(bufRate(3, 4), 0.97); assert.equal(bufRate(6, 4), 1); assert.equal(bufRate(30, 4, true), 1.05); assert.equal(bufRate(30, 4, false), 1);
+test('velocidade ao vivo: nunca toca devagar (câmera lenta); só acelera 5% se o atraso passar de 20 s, com histerese', () => {
+  for (const a of [0, 0.5, 1, 2, 3, 6, 12, 20]) assert.equal(bufRate(a, 1), 1, 'estoque ' + a);   // estoque baixo ou normal: sempre 1x
+  assert.equal(bufRate(25, 1), 1.05);                  // atraso grande: acelera
+  assert.equal(bufRate(15, 1.05), 1.05);               // continua acelerando até baixar de 12 s
+  assert.equal(bufRate(11, 1.05), 1);                  // e volta a 1x (sem ficar alternando)
+  assert.equal(bufRate(15, 1), 1);
+});
+test('painel de detalhes: sem reprodução devolve null; preload existe', () => {
+  assert.equal(info({}), null); assert.equal(typeof preload, 'function');
+});
+test('primeiro endereço do canal lento leva f=1 (o proxy repete se o provedor ainda não ligou o canal)', () => {
+  assert.equal(viaProxy('http://x/a.ts', { c: 's.1', s: true, f: true }), '/proxy?u=' + encodeURIComponent('http://x/a.ts') + '&s=1&f=1&c=s.1');
+  assert.equal(viaProxy('http://x/a.ts', { c: 's.1' }), '/proxy?u=' + encodeURIComponent('http://x/a.ts') + '&c=s.1');
 });

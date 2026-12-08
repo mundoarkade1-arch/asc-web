@@ -16,7 +16,7 @@ const load = (name) => (cache[name] ??= new Promise((res, rej) => {
 }));
 const DIRECT = new Set(['mp4', 'm4v', 'webm', 'mkv', 'mov', 'avi', 'ogv', 'mp3', 'm4a', 'aac', 'ogg', 'opus', 'flv', 'mpg', 'mpeg', 'wmv', '3gp']);
 const GAP = 1500;                                  // entre uma forma e outra: o provedor precisa soltar a conexão anterior
-const RT = [2000, 4000, 8000, 15000, 20000];       // espera entre reconexões do canal ao vivo
+const RT = [1500, 3000, 5000, 8000, 12000, 15000];   // espera entre reconexões do canal ao vivo (começa curta: o provedor costuma liberar em poucos segundos)
 const XL = /^(https?:\/\/[^/]+\/(?:live\/)?[^/]+\/[^/]+\/)(\d+)(\.m3u8|\.ts)?(\?.*)?$/i;   // painel Xtream: o mesmo canal sai em .m3u8 e .ts
 
 /* Formato que abriu em cada canal (sem usuário/senha: só servidor + número do canal). */
@@ -71,9 +71,9 @@ export function plan(url, kind = 'live', { slow = false, pref = '' } = {}) {
 }
 
 /* Perfil do hls.js para canais lentos: mais paciência com o servidor e com as emendas entre um arquivo e o próximo. */
-const HS = { manifestLoadingTimeOut: 8000, manifestLoadingMaxRetry: 3, manifestLoadingRetryDelay: 600,
-  levelLoadingTimeOut: 10000, levelLoadingMaxRetry: 4, levelLoadingRetryDelay: 600,
-  fragLoadingTimeOut: 15000, fragLoadingMaxRetry: 6, fragLoadingRetryDelay: 500, fragLoadingMaxRetryTimeout: 8000,
+const HS = { manifestLoadingTimeOut: 24000, manifestLoadingMaxRetry: 1, manifestLoadingRetryDelay: 600,   // o proxy espera até 20 s pelo provedor: o hls.js não pode desistir antes e pedir de novo
+  levelLoadingTimeOut: 20000, levelLoadingMaxRetry: 3, levelLoadingRetryDelay: 600,
+  fragLoadingTimeOut: 25000, fragLoadingMaxRetry: 6, fragLoadingRetryDelay: 500, fragLoadingMaxRetryTimeout: 8000,
   maxBufferHole: 3, nudgeMaxRetry: 12, liveSyncDurationCount: 4, maxBufferLength: 30, maxMaxBufferLength: 60, maxBufferSize: 60e6 };
 const hlsConfig = (lv, first, slow, c) => ({
   xhrSetup: (x, u) => { x.open('GET', tagProxy(u, { c, s: slow }), true); },   // trechos e chaves também levam o número do canal
@@ -86,8 +86,9 @@ const hlsConfig = (lv, first, slow, c) => ({
   abrEwmaDefaultEstimate: 3e6, abrBandWidthFactor: 0.8, abrBandWidthUpFactor: 0.6,
   ...(slow ? HS : {}),
 });
-/* Estoque de vídeo adaptativo: se o que está guardado à frente (a) fica abaixo do alvo (t), toca um pouco mais devagar para reconstruí-lo. */
-export const bufRate = (a, t, up) => (a < t * 0.6 ? 0.92 : a < t ? 0.97 : up && a > Math.max(12, t * 2.5) ? 1.05 : 1);
+/* Velocidade do vídeo ao vivo (.ts): sempre 1x. Só acelera 5% se o atraso passar de 20 s (e volta a 1x abaixo de 12 s), para não acumular atraso.
+   Antes o site tocava a 0,92x/0,97x quando o estoque ficava baixo: a imagem parecia em câmera lenta e o som "tremia" nos canais 24 h / adultos. Nunca desacelera. */
+export const bufRate = (a, cur = 1) => (a > (cur > 1 ? 12 : 20) ? 1.05 : 1);
 
 let R = null, sid = 0, lastProxied = false;   // R = reprodução atual; sid muda a cada stop(): respostas atrasadas de uma tentativa antiga são ignoradas
 
@@ -111,6 +112,16 @@ export function stop(video) {
   video.load();
 }
 
+/** Esquenta as bibliotecas (hls.js e mpegts.js) com a página parada, para o 1º canal abrir sem esperar o download. */
+export function preload() { load('hls').catch(() => {}); load('ts').catch(() => {}); }
+
+/** Números da reprodução atual (painel "i" do player): formato, estoque à frente, velocidade, travadas, reconexões, quadros perdidos. */
+export function info(video) {
+  if (!R) return null;
+  const b = video.buffered, q = video.getVideoPlaybackQuality ? video.getVideoPlaybackQuality() : null;
+  return { m: R.m + (R.raw ? ' (direto)' : ''), ahead: b.length ? Math.max(0, b.end(b.length - 1) - video.currentTime) : 0, rate: video.playbackRate, stalls: R.stalls, recon: R.recon, dropped: q ? q.droppedVideoFrames : 0, total: q ? q.totalVideoFrames : 0 };
+}
+
 /** Avisa o proxy que o canal foi fechado: ele cancela o que ainda estiver aberto, e o provedor libera a tela mais rápido. */
 export function release() {
   if (!lastProxied) return;
@@ -126,12 +137,13 @@ export async function play(video, url, onError, kind = 'live', opts = {}) {
   const my = sid, live = kind === 'live', slow = live && !!opts.slow, token = newToken();
   lastProxied = /^http:\/\//i.test(url);
   const steps = plan(url, kind, { slow, pref: live ? prefGet(url) : vodGet(url) });
-  const r = R = { inst: null, onErr: null, wd: 0, rt: 0, wl: null, ls: [], m: '', done: false };
+  const r = R = { inst: null, onErr: null, wd: 0, rt: 0, wl: null, ls: [], m: '', done: false, stalls: 0, recon: 0 };
   const alive = () => my === sid && R === r && !r.done;
   let shown = false;
   const status = (m) => { if (!alive()) return; shown = !!m; try { opts.onStatus?.(m); } catch { /* ok */ } };
   let i = -1, base = 0, rounds = 0, rtN = 0, okTicks = 0, started = false, everStarted = false, last = null, switched = false;
-  let stuck = 0, lastT = -1, rc = 0, de = 0, TB = 4, stallAt = 0, userPaused = false;
+  let stuck = 0, lastT = -1, rc = 0, de = 0, stallAt = 0, userPaused = false, fellBack = false;
+  const stallLog = [];   // quando o .ts parou (para trocar para .m3u8 se travar demais)
   const step = (k) => steps[(base + k) % steps.length];
   const later = (f, ms) => { clearTimeout(r.rt); r.rt = setTimeout(() => { if (alive()) f(); }, ms); };
   const ahead = () => { const b = video.buffered; return b.length ? b.end(b.length - 1) - video.currentTime : 0; };
@@ -149,13 +161,14 @@ export async function play(video, url, onError, kind = 'live', opts = {}) {
     if (++i < steps.length) return later(() => run(step(i)).catch(next), i === 0 ? 0 : GAP);
     if (!live) return giveUp(last);
     rounds++;
-    if (!everStarted && rounds >= 2) return giveUp(last);
+    if (!everStarted && rounds >= 3) return giveUp(last);   // 24 h / adulto que demoram a ligar já ganham espera extra dentro do proxy (f=1)
     reconnect('Canal indisponível');
   };
   /* Canal ao vivo nunca desiste depois que abriu: avisa e tenta de novo com espera crescente; a partir da 2ª vez alterna .ts ↔ .m3u8. */
   const reconnect = (why) => {
     if (!alive() || !live) return;
     clearTimeout(r.rt); teardown(video);
+    r.recon++;
     const n = ++rtN, off = typeof navigator !== 'undefined' && navigator.onLine === false;
     const ms = Math.round(RT[Math.min(n, RT.length) - 1] * (0.85 + Math.random() * 0.3));
     status(off ? 'Sem internet. Vou tentar de novo assim que a conexão voltar.' : `${why || 'Canal indisponível'}. Tentando reconectar… (tentativa ${n})`);
@@ -187,7 +200,7 @@ export async function play(video, url, onError, kind = 'live', opts = {}) {
   const run = async (s) => {
     if (!alive()) return;
     started = false; stuck = 0; lastT = -1; r.m = s.m; r.raw = !!s.raw;
-    const src = s.raw ? s.url : viaProxy(s.url, { c: token, s: slow, v: !live });   // raw: sem proxy, o navegador pede direto ao servidor
+    const src = s.raw ? s.url : viaProxy(s.url, { c: token, s: slow, v: !live, f: slow });   // raw: sem proxy, o navegador pede direto ao servidor
     if (s.m === 'direct') {
       r.onErr = () => next(video.error);
       video.addEventListener('error', r.onErr);
@@ -238,8 +251,8 @@ export async function play(video, url, onError, kind = 'live', opts = {}) {
 
   /* Vigia: a cada segundo confere se a imagem anda; se parar, recupera sozinho (ao vivo) ou tenta a outra forma (se nem abriu). */
   const stabilize = () => {
-    if (!(r.inst && (r.m === 'ts' || slow))) return;
-    const rate = bufRate(ahead(), TB, r.m === 'ts');
+    if (!(r.inst && r.m === 'ts')) return;
+    const rate = bufRate(ahead(), video.playbackRate);
     if (video.playbackRate !== rate) { try { video.playbackRate = rate; } catch { /* ok */ } }
   };
   const tick = () => {
@@ -263,7 +276,17 @@ export async function play(video, url, onError, kind = 'live', opts = {}) {
   const on = (t, f) => { r.ls.push([t, f]); video.addEventListener(t, f); };
   on('pause', () => { userPaused = !video.ended && !video.seeking; });
   on('play', () => { userPaused = false; });
-  on('waiting', () => { const now = Date.now(); if (started && live && now - stallAt > 3000) { stallAt = now; TB = Math.min(12, TB + 1); } });   // cada parada aumenta o estoque-alvo (4 → 12 s)
+  on('waiting', () => {
+    const now = Date.now();
+    if (!(started && live && now - stallAt > 3000)) return;
+    stallAt = now; r.stalls++;
+    /* .ts travando de novo e de novo: o .m3u8 guarda uns 3 trechos à frente e aguenta melhor o vai-e-vem da rede. Troca uma vez e lembra para este canal. */
+    stallLog.push(now); while (stallLog.length && now - stallLog[0] > 60000) stallLog.shift();
+    if (r.m === 'ts' && !fellBack && stallLog.length >= 4) {
+      const k = steps.findIndex((s) => s.m === 'hls');
+      if (k > -1) { fellBack = true; prefSet(url, 'm3u8'); i = (k - base + steps.length) % steps.length; status('O canal estava travando. Trocando para outro formato…'); restart(300); }
+    }
+  });
   on('ended', () => { if (live) reconnect('A transmissão terminou. Reabrindo o canal'); });   // arquivo contínuo (.mp4 em loop) acabou: o servidor segue para o próximo
   on('error', () => {   // erro de decodificação do vídeo (hls.js / mpegts.js); direct e HLS nativo já têm o seu
     if (r.onErr || !alive()) return;

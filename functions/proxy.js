@@ -30,6 +30,7 @@ const MEDIA_EXT = /\.(ts|m4s|mp4|m4v|mkv|avi|mov|webm|aac|mp3|m4a|flv|mpe?g|3gp|
 const MEDIA_CT = /^(video|audio)\/|^(application|binary)\/octet-stream$|^application\/(mp4|mpegurl|x-mpegurl|x-matroska)$/;
 const VLC_UA = 'VLC/3.0.21 LibVLC/3.0.21';
 const RETRY_UA = new Set([401, 403, 461]);
+const START_RETRY = new Set([404, 502, 503, 504]);   // canal 24 h / adulto ainda ligando no provedor (ou conexão anterior ainda sendo solta)
 const wrap = (u) => '/proxy?u=' + encodeURIComponent(u);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -181,6 +182,14 @@ async function open(first, headers, o, env) {
     let res;
     try {
       res = await attempt(url, headers, o);
+      /* Canal lento (24 h / adulto), pedido do endereço do canal (f=1): muitos provedores só ligam o canal no 1º pedido e respondem 404/5xx por alguns segundos
+         (ou enquanto soltam a conexão do canal anterior). Espera e repete até 2 vezes aqui dentro, sem o player derrubar e reabrir tudo. Trechos HLS (sem f=1) não repetem. */
+      for (let k = 0; o.slow && o.first && START_RETRY.has(res.status) && k < 2; k++) {
+        drop(res);
+        await sleep((Number(env?.ASC_START_RETRY_MS) || 1000) * (k + 1));
+        if (o.signal?.aborted) throw Object.assign(new Error('aborted'), { kind: 'aborted' });
+        res = await attempt(url, headers, o);
+      }
       if (RETRY_UA.has(res.status) && !/vlc/i.test(headers.get('user-agent') || '')) {
         const h2 = new Headers(headers); h2.set('user-agent', VLC_UA);
         try {
@@ -259,7 +268,7 @@ export async function onRequest({ request, env }) {
   if (vod) { headers.set('accept', '*/*'); headers.delete('accept-language'); }   // filme: pede como player, sem sinais de navegador
   headers.set('accept-encoding', 'identity');
   const dest = request.headers.get('sec-fetch-dest');
-  const o = { method: request.method, signal: g.signal, ms, slow, vod, timed, image: dest === 'image' };
+  const o = { method: request.method, signal: g.signal, ms, slow, vod, timed, first: q.get('f') === '1', image: dest === 'image' };
 
   let opened = await open(target, headers, o, env);
   if (opened.err) return failReply(opened);

@@ -10,6 +10,6 @@ let seq = 0;
 export const newToken = () => `${SID}.${++seq}`;
 /** Avisa o proxy que o canal foi fechado: ele cancela o que ainda estiver aberto (sem ir ao provedor). */
 export const releaseToken = () => `/proxy?release=${encodeURIComponent(newToken())}`;
-export const viaProxy = (u, o = {}) => (/^http:\/\//i.test(u) ? '/proxy?u=' + encodeURIComponent(u) + (o.s ? '&s=1' : '') + (o.v ? '&v=1' : '') + (o.c ? '&c=' + encodeURIComponent(o.c) : '') : u);
+export const viaProxy = (u, o = {}) => (/^http:\/\//i.test(u) ? '/proxy?u=' + encodeURIComponent(u) + (o.s ? '&s=1' : '') + (o.v ? '&v=1' : '') + (o.f ? '&f=1' : '') + (o.c ? '&c=' + encodeURIComponent(o.c) : '') : u);
 /** Põe o número do canal (e s=1) num endereço do próprio proxy que já exista (trechos e chaves de playlists HLS). */
 export const tagProxy = (u, o = {}) => (/\/proxy\?u=/.test(u) && !/[?&]c=/.test(u) ? u + (o.s ? '&s=1' : '') + (o.c ? '&c=' + encodeURIComponent(o.c) : '') : u);

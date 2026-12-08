@@ -56,7 +56,7 @@ function groupSeries(list) {
 const netErr = () => new Error('Não foi possível conectar. Confira o endereço. O servidor pode estar offline ou recusar conexões do site. Se a lista for um arquivo, tente carregá-lo como arquivo M3U.');
 
 async function loadXtream({ base, u, p }) {
-  const q = (a) => fetch(viaProxy(`${base}/player_api.php?username=${encodeURIComponent(u)}&password=${encodeURIComponent(p)}${a ? '&action=' + a : ''}`), FO())
+  const q = (a, ms) => fetch(viaProxy(`${base}/player_api.php?username=${encodeURIComponent(u)}&password=${encodeURIComponent(p)}${a ? '&action=' + a : ''}`), FO(ms))
     .then((r) => { if (!r.ok) throw 0; return r.json(); }).catch(() => { throw netErr(); });
   ST.api = { base, u, p, q };   // já disponível enquanto o catálogo ainda baixa
   const info = await q('');
@@ -105,6 +105,7 @@ async function start(sess, cache = false) {
   if (cache) idbSet(ckey(sess), items);
   apply(items);
   if (!shown || (ST.tab === 'home' && !pl.open)) go('home');
+  try { window.requestIdleCallback ? requestIdleCallback(() => player.preload(), { timeout: 4000 }) : setTimeout(() => player.preload(), 1500); } catch { /* sem isso o canal só abre um pouco mais devagar */ }   // baixa hls.js e mpegts.js com a página parada: o 1º canal abre sem esperar
 }
 
 /* ---------- interface ---------- */
@@ -249,13 +250,14 @@ function browse(tab, start, m) {
 }
 
 /* ---------- reprodução ---------- */
-const pl = $('#pl'), ov = $('#ov'), ovt = $('#ovt'), ova = $('#ova'), video = $('#video');
+const pl = $('#pl'), ov = $('#ov'), ovt = $('#ovt'), ova = $('#ova'), video = $('#video'), dbg = $('#dbg');
 /* say(texto, erro?, botões?): o aviso sobre o vídeo; os botões (opcionais) aparecem embaixo do texto. */
 const say = (t, e = false, acts = null) => { ovt.textContent = t; ov.classList.toggle('e', e); ova.replaceChildren(...(acts || [])); ova.hidden = !acts; ov.hidden = !t; };
 const CODEC = 'O navegador não consegue tocar este formato ou codec (comum em .mkv/.avi com áudio AC3/DTS ou vídeo HEVC/H.265, que é o caso de muitos canais 4K). Tente outro item ou outro navegador.';
 /* Quando nada toca, pergunta ao servidor (pelo proxy) o que acontece e explica o motivo real. */
-async function probe(url) {
+async function probe(url, outer) {   // outer: cancela junto quando o usuário troca de canal (senão a consulta fica segurando uma tela no provedor)
   const ac = new AbortController(), timer = setTimeout(() => ac.abort(), 12000);
+  if (outer) { if (outer.aborted) ac.abort(); else outer.addEventListener('abort', () => ac.abort(), { once: true }); }
   try {
     const r = await fetch(viaProxy(url, { v: /\/(movie|series)\//i.test(url) }), { headers: { Range: 'bytes=0-1' }, credentials: 'omit', referrerPolicy: 'no-referrer', signal: ac.signal });
     const st = r.status, out = {
@@ -269,21 +271,22 @@ async function probe(url) {
 /* Em recusa 401/403, consulta a conta (Xtream) para saber se venceu, se foi desativada ou se estourou o limite de telas. */
 async function accountWhy() {
   if (!ST.api) return '';
-  try { return accountProblem(await ST.api.q('')); } catch { return ''; }
+  try { return accountProblem(await ST.api.q('', 5000)); } catch { return ''; }
 }
 /* Devolve { m: mensagem, retry: vale tentar de novo sozinho? } */
-async function diagnose(url, title, err) {
-  const d = await diagnose0(url, title, err);
+async function diagnose(url, title, err, outer, kind) {
+  const d = await diagnose0(url, title, err, outer);
   const denied = /HTTP (401|403|461)\b/.test(d), slot = d.startsWith('Limite de telas');
   /* recusa (403) com a conta em dia costuma ser o provedor ainda segurando a tela do canal anterior: vale uma nova tentativa */
-  return { m: d, denied: denied && !/venceu|desativada|bloqueada|vencida/.test(d), retry: slot ? 2 : denied && !/venceu|desativada|bloqueada|vencida/.test(d) ? 1 : 0 };
+  const nf = kind === 'live' && /\(HTTP 404\)/.test(d);   // canal ao vivo 404: costuma ser canal ainda ligando no provedor; vale mais uma tentativa
+  return { m: d, nf, denied: denied && !/venceu|desativada|bloqueada|vencida/.test(d), retry: slot ? 2 : (denied && !/venceu|desativada|bloqueada|vencida/.test(d)) || nf ? 1 : 0 };
 }
-async function diagnose0(url, title, err) {
+async function diagnose0(url, title, err, outer) {
   const codec = err?.code === 4 || err?.name === 'NotSupportedError';   // atenção: o navegador também usa o código 4 quando o servidor responde erro HTTP
   const viaP = /^http:\/\//i.test(url), alt = url.replace(/\.m3u8?(\?.*)?$/i, '.ts$1');
   try {
-    let r = await probe(url);
-    if (r.st >= 400 && alt !== url) { const r2 = await probe(alt).catch(() => null); if (r2 && r2.st < 400) r = r2; }   // canal ao vivo: o .ts pode estar liberado quando o .m3u8 não
+    let r = await probe(url, outer);
+    if (r.st >= 400 && alt !== url) { const r2 = await probe(alt, outer).catch(() => null); if (r2 && r2.st < 400) r = r2; }   // canal ao vivo: o .ts pode estar liberado quando o .m3u8 não
     const { st, ours, ct, sandbox, txt, host, hops } = r;
     const vod = /\/(movie|series)\//i.test(url);
     if (viaP && !ours && !sandbox) return 'Este endereço é http:// e o site não tem o proxy (Cloudflare Worker). Sem ele o navegador bloqueia o canal. Hospedagens como o GitHub Pages não têm proxy.';
@@ -295,7 +298,7 @@ async function diagnose0(url, title, err) {
           : viaP ? `O provedor recusou o acesso (HTTP ${st}) quando o site pediu pelo proxy${host ? ' (servidor ' + host + ')' : ''}. A conta parece em dia e sem excesso de telas, então o provedor deve bloquear os servidores do Cloudflare. Se ele tiver endereço https://, entre com esse endereço. Ou use o app ASC no TX9 ou no celular.`
           : `O provedor recusou o acesso (HTTP ${st}). A conta parece em dia. Pergunte ao provedor se este canal e este formato estão liberados.`);
     }
-    if (st === 404) return 'O provedor não encontrou este canal (HTTP 404). A lista pode estar desatualizada.';
+    if (st === 404) return 'O provedor respondeu que não encontrou este canal (HTTP 404). Canais 24 horas e adultos às vezes demoram para ligar no provedor; se continuar, a lista pode estar desatualizada.';
     if (st >= 400) return `O provedor respondeu HTTP ${st}${txt ? ' — ' + txt : ''}.`;
     if (codec) return CODEC;
     return `O servidor respondeu (HTTP ${st}, ${ct || 'sem tipo'}), mas o navegador não conseguiu tocar. ${/4k|hevc|h\.?265/i.test(title) ? 'Canais 4K costumam usar HEVC/H.265, que muitos navegadores não decodificam.' : 'O formato ou codec pode não ser suportado.'}`;
@@ -305,14 +308,15 @@ async function diagnose0(url, title, err) {
       : 'O servidor do canal bloqueia acesso de sites (CORS) ou está offline.';
   }
 }
-let playId = 0, curCat = '';
+let playId = 0, curCat = '', probeAc = null;
+const ZAP_MS = 350;   // passar canais rápido: só vai ao provedor quando o usuário para num canal por 0,35 s
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /* Antes de tocar, confere no provedor se há tela livre. Se a tela anterior (ou a conexão extra que o navegador abre num filme)
    ainda não foi liberada, espera até ~20 s em vez de falhar. */
 async function waitSlot(id) {
   if (!ST.api) return true;
-  for (let k = 0; k < 7; k++) {
-    let u; try { u = (await ST.api.q('')).user_info || {}; } catch { return true; }
+  for (let k = 0; k < 5; k++) {
+    let u; try { u = (await ST.api.q('', 3000)).user_info || {}; } catch { return true; }   // a checagem nunca pode prender o canal: 3 s e segue
     const max = Number(u.max_connections) || 0, act = Number(u.active_cons) || 0;
     if (!max || act < max) return true;
     if (id !== playId || !pl.open) return false;
@@ -323,12 +327,18 @@ async function waitSlot(id) {
   return true;   // esperou bastante: tenta mesmo assim
 }
 async function play(title, url, kind, tries = 0, fromList = false) {
-  const id = ++playId, slow = kind === 'live' && isLoop(title, curCat);   // canal 24 h / adulto: abre pelo .ts, espera mais, reconecta sozinho
+  const id = ++playId, live = kind === 'live', slow = live && isLoop(title, curCat);   // canal 24 h / adulto: abre pelo .ts, espera mais, reconecta sozinho
   player.stop(video); player.release();   // solta o vídeo anterior ANTES de esperar o provedor liberar a tela (senão o site espera por uma tela que ele mesmo segura)
+  probeAc?.abort(); const pac = probeAc = new AbortController();   // as consultas do canal anterior param junto
   $('#plt').textContent = title; say('Carregando…'); if (!pl.open) pl.showModal();
-  if (!(await waitSlot(id)) || id !== playId || !pl.open) return;
+  /* Canal ao vivo na 1ª tentativa: sem checagem de tela antes (era uma ida e volta ao provedor a cada canal; se faltar tela, a repetição abaixo trata).
+     Filme/série e novas tentativas: confere se há tela livre. */
+  if (live && tries === 0) await sleep(ZAP_MS); else if (!(await waitSlot(id))) return;
+  if (id !== playId || !pl.open) return;
   say(slow ? 'Carregando… canais 24 horas e adultos podem demorar alguns segundos para abrir.' : 'Carregando…');
-  const fail = (e) => diagnose(url, title, e).then(async ({ m, retry, denied }) => {
+  const fail = (e) => (id !== playId || !pl.open ? Promise.resolve() : diagnose(url, title, e, pac.signal, kind)).then(async (dg) => {
+    if (!dg) return;
+    const { m, denied } = dg, retry = slow && dg.nf ? 0 : dg.retry;   // canal lento: o proxy e o player já esperaram bastante
     if (id !== playId || !pl.open) return;
     if (denied && kind !== 'live' && !fromList && ST.api) {   // como o DESK: o endereço certo do filme/episódio é o que o servidor lista no get.php
       say('O servidor recusou o endereço montado pela API. Procurando o endereço na lista dele (até 25 s)…');
@@ -340,14 +350,23 @@ async function play(title, url, kind, tries = 0, fromList = false) {
       const sec = retry === 2 ? 8 : 4;
       say(`${m} Tentando de novo em ${sec} segundos…`, true);
       setTimeout(() => { if (id === playId && pl.open) play(title, url, kind, tries + 1, true); }, sec * 1000);   // true: a lista do servidor já foi procurada, não repete (era a maior espera)
-    } else say(m, true);
+    } else say(m, true, live ? [h('button', { class: 'btn', type: 'button', onclick: () => play(title, url, kind) }, 'Tentar de novo'), ...($('#pln').hidden ? [] : [h('button', { class: 'btn ghost', type: 'button', onclick: () => stepTo(1) }, 'Próximo canal ›')])] : null);
   });
   player.play(video, url, fail, kind, { slow, onStatus: (t) => { if (id === playId && pl.open) say(t); } }).catch(fail);
 }
 video.addEventListener('playing', () => say(''));
 video.addEventListener('waiting', () => say('Carregando…'));
-pl.addEventListener('close', () => { playId++; player.stop(video); player.release(); });   // release: o proxy cancela o que sobrou e o provedor libera a tela
+pl.addEventListener('close', () => { playId++; probeAc?.abort(); player.stop(video); player.release(); dbg.hidden = true; clearInterval(dbgT); });   // release: o proxy cancela o que sobrou e o provedor libera a tela
 $('#plx').onclick = () => pl.close();
+/* Detalhes da reprodução (toque no título do canal, ou tecla i): para medir se o canal está rodando liso. */
+let dbgT = 0;
+const dbgDraw = () => {
+  const i = player.info(video);
+  dbg.textContent = i ? `Formato: ${i.m}\nEstoque à frente: ${i.ahead.toFixed(1)} s\nVelocidade: ${i.rate.toFixed(2)}x\nTravadas: ${i.stalls}\nReconexões: ${i.recon}\nQuadros perdidos: ${i.dropped} de ${i.total}` : 'Sem reprodução.';
+};
+const dbgToggle = () => { dbg.hidden = !dbg.hidden; clearInterval(dbgT); if (!dbg.hidden) { dbgDraw(); dbgT = setInterval(() => { if (dbg.hidden || !pl.open) clearInterval(dbgT); else dbgDraw(); }, 1000); } };
+$('#plt').onclick = dbgToggle; $('#plt').title = 'Toque para ver os detalhes da reprodução (ou aperte i)';
+pl.addEventListener('keydown', (e) => { if ((e.key === 'i' || e.key === 'I') && !e.ctrlKey && !e.metaKey && !e.altKey) dbgToggle(); });
 function showEps(c, list) {
   const box = $('#epl'), seasons = new Map();
   for (const e of list) (seasons.get(e.s) || seasons.set(e.s, []).get(e.s)).push(e);
