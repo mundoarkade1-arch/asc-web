@@ -114,8 +114,7 @@ h1{font-size:1.8rem}.hc{left:20px;bottom:12px}}
 .tile:hover{border-color:var(--ac);transform:translateY(-1px)}
 .tile[aria-pressed=true]{background:var(--ac);border-color:var(--ac);color:var(--on);font-weight:600}.tile[aria-pressed=true] small,.tile[aria-pressed=true] i{color:var(--on)}
 .skel{background:linear-gradient(100deg,var(--pn) 30%,#24211e 50%,var(--pn) 70%);background-size:220% 100%;animation:sh 1.3s linear infinite;border-radius:var(--r)}@keyframes sh{to{background-position:-220% 0}}
-/* Barra do título sobre o vídeo: sem blur (backdrop-filter). O navegador refaria o desfoque a cada quadro do vídeo e derrubaria os quadros por segundo. */
-.bar{border-radius:999px;background:#12110fe6;border-color:#ffffff14}
+.bar{border-radius:999px;-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);border-color:#ffffff14}
 .btn{transition:transform .2s,filter .2s}.btn:not(:disabled):hover{transform:translateY(-1px);filter:brightness(1.08)}
 .grid{gap:22px 16px}
 @media(max-width:720px){.tabs button{margin:6px 2px;border-radius:14px;min-height:44px}.tabs [aria-current=true]{border-top-color:transparent}.sheetx{width:100vw;max-width:none;margin:auto 0 0;border-radius:var(--r2) var(--r2) 0 0;max-height:90dvh}@keyframes sheetin{from{opacity:0;transform:translateY(100%)}}}
