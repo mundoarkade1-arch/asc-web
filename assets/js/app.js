@@ -322,6 +322,7 @@ async function waitSlot(id) {
 }
 async function play(title, url, kind, tries = 0, fromList = false) {
   const id = ++playId, slow = kind === 'live' && isLoop(title, curCat);   // canal 24 h / adulto: abre pelo .ts, espera mais, reconecta sozinho
+  player.stop(video); player.release();   // solta o vídeo anterior ANTES de esperar o provedor liberar a tela (senão o site espera por uma tela que ele mesmo segura)
   $('#plt').textContent = title; say('Carregando…'); if (!pl.open) pl.showModal();
   if (!(await waitSlot(id)) || id !== playId || !pl.open) return;
   say(slow ? 'Carregando… canais 24 horas e adultos podem demorar alguns segundos para abrir.' : 'Carregando…');
