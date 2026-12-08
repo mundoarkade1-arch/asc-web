@@ -33,17 +33,3 @@ test('findInList lê a lista aos poucos (em pedaços cortados no meio), acha o i
     assert.equal(await findInList({ base: 'http://a.test:8080', u: 'u', p: 'p' }, 'http://a.test:8080/movie/u/p/555.mp4'), '');
   } finally { globalThis.fetch = real; }
 });
-
-import { m3uText, m3uName, openable } from '../assets/js/vodfix.js';
-test('m3uText monta uma lista de um item só, sem quebrar linha no título nem no endereço', () => {
-  const t = m3uText('Patrulha, Canina\nS01E01', 'http://a.test:8080/movie/u/p/1.mp4\r\nhttp://x');
-  assert.equal(t, '#EXTM3U\n#EXTINF:-1,Patrulha  Canina S01E01\nhttp://a.test:8080/movie/u/p/1.mp4http://x\n');
-});
-test('m3uName tira caracteres que o Windows não aceita e usa .m3u', () => {
-  assert.equal(m3uName('Patrulha Canina: Uma Aventura (2026)'), 'Patrulha_Canina_Uma_Aventura_(2026).m3u');
-  assert.equal(m3uName(''), 'Video.m3u');
-});
-test('openable aceita http(s) e recusa usuário:senha no host e outros esquemas', () => {
-  assert.equal(openable('http://a.test:8080/movie/u/p/1.mp4'), true);
-  assert.equal(openable('http://u:p@a.test/x'), false); assert.equal(openable('javascript:alert(1)'), false); assert.equal(openable(''), false);
-});

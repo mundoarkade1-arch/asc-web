@@ -31,6 +31,18 @@ function prefSet(url, f) {
   } catch { /* sem armazenamento: ok */ }
 }
 
+/* Filme/série: o que funcionou neste servidor ('raw' = direto do navegador, 'proxy'). Só o servidor, nunca usuário/senha. */
+const vodHost = (url) => { try { return /^http:\/\//i.test(url) ? new URL(url).host : ''; } catch { return ''; } };
+function vodGet(url) { try { const k = vodHost(url); return k ? (JSON.parse(localStorage.getItem('asc_vd') || '{}')[k] || '') : ''; } catch { return ''; } }
+function vodSet(url, f) {
+  try {
+    const k = vodHost(url); if (!k) return;
+    const o = JSON.parse(localStorage.getItem('asc_vd') || '{}'); if (o[k] === f) return;
+    o[k] = f; const ks = Object.keys(o); if (ks.length > 50) delete o[ks[0]];
+    localStorage.setItem('asc_vd', JSON.stringify(o));
+  } catch { /* sem armazenamento: ok */ }
+}
+
 /** Quais formas tentar, em ordem. { m: 'direct' | 'hls' | 'ts', url }.
  *  Canal Xtream ao vivo: .m3u8 e .ts do mesmo canal; canal lento (24 h / adulto) e canal que já abriu em .ts antes começam pelo .ts. */
 export function plan(url, kind = 'live', { slow = false, pref = '' } = {}) {
@@ -45,7 +57,14 @@ export function plan(url, kind = 'live', { slow = false, pref = '' } = {}) {
     return first === 'ts' ? [ts, hls] : [hls, ts];
   }
   const tsUrl = url.replace(/\.m3u8?(\?.*)?$/i, '.ts$1');
-  if (DIRECT.has(ext)) return [{ m: 'direct', url }];
+  if (DIRECT.has(ext)) {
+    /* Filme/série em http://: o proxy (Cloudflare) é a 1ª forma; muitos servidores de filmes recusam os IPs do Cloudflare (403), então a 2ª é o próprio navegador pedir
+       o arquivo (raw). O navegador só deixa isso se o usuário liberar "Conteúdo não seguro" para o site (ou se o site for http). Quem já funcionou num servidor passa a ser a 1ª. */
+    const d = { m: 'direct', url };
+    if (live || !/^http:\/\//i.test(url)) return [d];
+    const raw = { m: 'direct', url, raw: true };
+    return pref === 'raw' ? [raw, d] : [d, raw];
+  }
   if (ext === 'm3u8' || ext === 'm3u') return slow ? [{ m: 'ts', url: tsUrl }, { m: 'hls', url }] : [{ m: 'hls', url }, { m: 'ts', url: tsUrl }];
   if (ext === 'ts') return [{ m: 'ts', url }, { m: 'hls', url }];
   return live ? [{ m: 'ts', url }, { m: 'hls', url }] : [{ m: 'direct', url }, { m: 'ts', url }, { m: 'hls', url }];
@@ -106,7 +125,7 @@ export async function play(video, url, onError, kind = 'live', opts = {}) {
   stop(video);
   const my = sid, live = kind === 'live', slow = live && !!opts.slow, token = newToken();
   lastProxied = /^http:\/\//i.test(url);
-  const steps = plan(url, kind, { slow, pref: live ? prefGet(url) : '' });
+  const steps = plan(url, kind, { slow, pref: live ? prefGet(url) : vodGet(url) });
   const r = R = { inst: null, onErr: null, wd: 0, rt: 0, wl: null, ls: [], m: '', done: false };
   const alive = () => my === sid && R === r && !r.done;
   let shown = false;
@@ -167,8 +186,8 @@ export async function play(video, url, onError, kind = 'live', opts = {}) {
 
   const run = async (s) => {
     if (!alive()) return;
-    started = false; stuck = 0; lastT = -1; r.m = s.m;
-    const src = viaProxy(s.url, { c: token, s: slow, v: !live });
+    started = false; stuck = 0; lastT = -1; r.m = s.m; r.raw = !!s.raw;
+    const src = s.raw ? s.url : viaProxy(s.url, { c: token, s: slow, v: !live });   // raw: sem proxy, o navegador pede direto ao servidor
     if (s.m === 'direct') {
       r.onErr = () => next(video.error);
       video.addEventListener('error', r.onErr);
@@ -229,7 +248,7 @@ export async function play(video, url, onError, kind = 'live', opts = {}) {
     if (video.paused && !video.ended) video.play().catch(() => {});
     const t = video.currentTime, adv = Math.abs(t - lastT) > 0.25; lastT = t;
     if (adv && video.readyState >= 2) {
-      if (!started) { started = true; everStarted = true; if (live && XL.test(url)) prefSet(url, r.m === 'ts' ? 'ts' : 'm3u8'); }   // lembra qual formato abriu neste canal
+      if (!started) { started = true; everStarted = true; if (live && XL.test(url)) prefSet(url, r.m === 'ts' ? 'ts' : 'm3u8'); if (!live && r.m === 'direct') vodSet(url, r.raw ? 'raw' : 'proxy'); }   // lembra qual formato abriu neste canal
       stuck = 0; rc = 0; rounds = 0;
       if (++okTicks > 15) { de = 0; rtN = 0; okTicks = 16; }
       if (shown) status('');

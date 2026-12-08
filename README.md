@@ -83,13 +83,11 @@ Os canais passam pelo mesmo proxy e abrem, então quando só os filmes dão 403 
 
 A mensagem final diz **qual servidor recusou** e depois de quantos redirecionamentos (`x-asc-final` / `x-asc-hops` / `x-asc-ua` no proxy). Se o servidor de filmes bloquear os IPs do Cloudflare de vez, o proxy não tem como contornar.
 
-**Plano B (botões sob a mensagem, só em filme/série):** como o bloqueio é do proxy e não do aparelho, o site oferece abrir o filme **sem o proxy**:
-- **Abrir direto no navegador:** abre o endereço do filme em outra aba. O aparelho do usuário acessa o servidor com o IP dele; abrir em aba não sofre o bloqueio de conteúdo misto (que só vale para vídeo dentro de página https). `.mp4` toca; `.mkv` toca se o codec for suportado, senão o navegador baixa.
-- **Baixar para o VLC (.m3u):** baixa uma lista de um item só para abrir no VLC.
-- **Copiar endereço:** para colar em "Abrir fluxo de rede" do VLC ou em outro player.
-- O endereço leva usuário e senha (é o do próprio usuário, só vai ao aparelho dele). Não é registrado em lugar nenhum.
-- A busca no `get.php` ficou limitada a 25 s (antes 90 s) e não se repete na nova tentativa, que era a maior espera da tela "Procurando o endereço na lista do servidor…". Os botões aparecem já nessa espera.
-- Código: `extActions` em `assets/js/app.js`, `m3uText` / `m3uName` / `openable` em `assets/js/vodfix.js`.
+**Tocar direto do navegador (sem o proxy):** como o bloqueio é do proxy e não do aparelho, em filme/série `http://` o player tem duas formas, em ordem: (1) pelo proxy; (2) o próprio navegador pede o arquivo ao servidor (`raw` em `player.js`). O servidor passa a ser lembrado (`asc_vd` no navegador, só o servidor): se a forma direta funcionou, ela vai primeiro da próxima vez.
+- O navegador só deixa o vídeo `http://` tocar num site `https://` se o usuário liberar **Conteúdo não seguro** para o site (Chrome/Edge: ícone à esquerda do endereço → Configurações do site → Conteúdo não seguro → Permitir; depois recarregar). Isso é regra do navegador e não dá para burlar por código. A mensagem de erro explica o passo e traz o botão de recarregar.
+- Alternativas que não dependem dessa liberação: abrir o site por um endereço `http://` próprio (domínio personalizado, sem HSTS) ou rodar o proxy num servidor seu com IP que o provedor aceite (fora do Cloudflare).
+- A busca no `get.php` ficou limitada a 25 s (antes 90 s) e não se repete na nova tentativa.
+- CSP: `media-src` agora inclui `http:` (`index.html` e `_headers`).
 
 ## Categorias, busca e favoritos
 - Cada aba tem a barra de busca, o botão **Categorias** (abre uma janela com busca e todas as categorias) e atalhos rápidos por assunto.

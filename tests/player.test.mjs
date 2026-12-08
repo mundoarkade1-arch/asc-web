@@ -18,8 +18,10 @@ test('formato que já abriu naquele canal vem primeiro', () => {
   assert.equal(plan(X, 'live', { pref: 'ts' })[0].m, 'ts'); assert.equal(plan(X, 'live', { slow: true, pref: 'm3u8' })[0].m, 'hls');
 });
 test('filmes e séries: direto no <video>; lista M3U: conforme a extensão', () => {
-  assert.deepEqual(plan('http://s/movie/u/p/9.mp4', 'movie').map((s) => s.m), ['direct']);
-  assert.deepEqual(plan('http://s/series/u/p/9.mkv', 'series').map((s) => s.m), ['direct']);
+  assert.deepEqual(plan('http://s/movie/u/p/9.mp4', 'movie').map((s) => !!s.raw), [false, true]);   // proxy primeiro, depois o navegador direto
+  assert.deepEqual(plan('http://s/series/u/p/9.mkv', 'series').map((s) => !!s.raw), [false, true]);
+  assert.deepEqual(plan('http://s/movie/u/p/9.mp4', 'movie', { pref: 'raw' }).map((s) => !!s.raw), [true, false]);   // o que já funcionou neste servidor vai primeiro
+  assert.deepEqual(plan('https://s/movie/u/p/9.mp4', 'movie').map((s) => !!s.raw), [false]);   // https já vai direto: sem forma extra
   assert.deepEqual(plan('http://s/a/b.ts', 'live').map((s) => s.m), ['ts', 'hls']);
   assert.deepEqual(plan('http://s/a/b', 'live').map((s) => s.m), ['ts', 'hls']);
   assert.deepEqual(plan('http://s/a/b', 'movie').map((s) => s.m), ['direct', 'ts', 'hls']);

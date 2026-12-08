@@ -34,13 +34,3 @@ export async function findInList(api, url, { ms = 25000 } = {}) {
     return pickUrl(buf, kind, id);
   } catch { return ''; } finally { clearTimeout(timer); }
 }
-
-/* Plano B quando o servidor de filmes recusa o proxy (Cloudflare): o próprio aparelho do usuário abre o endereço, sem passar pelo proxy.
-   Abrir o endereço em outra aba não sofre o bloqueio de "conteúdo misto" (que só vale para vídeo dentro de uma página https). */
-const cleanTitle = (t) => String(t || 'Video').replace(/[\r\n]+/g, ' ').replace(/[\\/:*?"<>|]+/g, ' ').trim().slice(0, 80) || 'Video';
-/** Texto de uma lista M3U de um item só, para abrir no VLC ou em outro player. */
-export const m3uText = (title, url) => `#EXTM3U\n#EXTINF:-1,${cleanTitle(title).replace(/,/g, ' ')}\n${String(url).replace(/[\r\n]+/g, '')}\n`;
-/** Nome do arquivo .m3u para baixar. */
-export const m3uName = (title) => cleanTitle(title).replace(/\s+/g, '_') + '.m3u';
-/** Só http(s) sem usuário:senha embutido na parte do host (o do Xtream fica no caminho). */
-export const openable = (url) => { try { const x = new URL(url); return /^https?:$/.test(x.protocol) && !x.username && !x.password; } catch { return false; } };
