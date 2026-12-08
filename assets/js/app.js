@@ -217,12 +217,6 @@ function go(tab, start = '') {
 const pl = $('#pl'), ov = $('#ov'), ovt = $('#ovt'), ova = $('#ova'), video = $('#video');
 /* say(texto, erro?, botões?): o aviso sobre o vídeo; os botões (opcionais) aparecem embaixo do texto. */
 const say = (t, e = false, acts = null) => { ovt.textContent = t; ov.classList.toggle('e', e); ova.replaceChildren(...(acts || [])); ova.hidden = !acts; ov.hidden = !t; };
-/* Filme/série em http:// num site https: se o proxy foi recusado, o navegador só toca direto com "Conteúdo não seguro" liberado para o site. Recarregar aplica a liberação. */
-/* O botão principal abre o filme direto em outra aba: uma aba nova não sofre o bloqueio de "conteúdo não seguro" e o navegador toca o arquivo sozinho. */
-const reloadBtn = (url) => {
-  const b = h('button', { class: 'btn ghost', type: 'button' }, 'Já liberei: recarregar a página'); b.onclick = () => location.reload();
-  return [h('a', { class: 'btn', href: url, target: '_blank', rel: 'noopener noreferrer' }, 'Abrir o filme em outra aba'), b];
-};
 const CODEC = 'O navegador não consegue tocar este formato ou codec (comum em .mkv/.avi com áudio AC3/DTS ou vídeo HEVC/H.265, que é o caso de muitos canais 4K). Tente outro item ou outro navegador.';
 /* Quando nada toca, pergunta ao servidor (pelo proxy) o que acontece e explica o motivo real. */
 async function probe(url) {
@@ -262,7 +256,7 @@ async function diagnose0(url, title, err) {
     if (ours && st === 502) return 'O proxy do site não conseguiu falar com o servidor do canal. Ele pode estar offline ou bloquear os servidores do Cloudflare (comum em provedores IPTV).';
     if (st === 401 || st === 403) {
       return (await accountWhy())
-        || (vod ? `O servidor de filmes e séries${host ? ' (' + host + ')' : ''} recusou o proxy do Cloudflare (HTTP ${st}). A conta está em dia e os canais abrem, então esse servidor só aceita o seu aparelho. ${location.protocol === 'https:' && viaP ? 'O navegador também bloqueou o acesso direto dentro do site, porque o site é https e o filme é http. Solução mais fácil: toque em “Abrir o filme em outra aba”. Para tocar aqui dentro: clique no ícone à esquerda do endereço do site (cadeado ou ajustes) → Configurações do site → Conteúdo não seguro → Permitir, e depois em “Já liberei”.' : 'O acesso direto também falhou.'}`
+        || (vod ? `O servidor de filmes e séries${host ? ' (' + host + ')' : ''} recusou o acesso do site (HTTP ${st}). A conta está em dia e os canais abrem, então esse servidor só aceita o seu aparelho. Para filmes e séries, use o app ASC no TX9 ou no celular.`
           : viaP ? `O provedor recusou o acesso (HTTP ${st}) quando o site pediu pelo proxy${host ? ' (servidor ' + host + ')' : ''}. A conta parece em dia e sem excesso de telas, então o provedor deve bloquear os servidores do Cloudflare. Se ele tiver endereço https://, entre com esse endereço. Ou use o app ASC no TX9 ou no celular.`
           : `O provedor recusou o acesso (HTTP ${st}). A conta parece em dia. Pergunte ao provedor se este canal e este formato estão liberados.`);
     }
@@ -300,7 +294,6 @@ async function play(title, url, kind, tries = 0, fromList = false) {
   say(slow ? 'Carregando… canais 24 horas e adultos podem demorar alguns segundos para abrir.' : 'Carregando…');
   const fail = (e) => diagnose(url, title, e).then(async ({ m, retry, denied }) => {
     if (id !== playId || !pl.open) return;
-    const ext = kind !== 'live' && /^http:\/\//i.test(url) && location.protocol === 'https:' ? reloadBtn(url) : null;
     if (denied && kind !== 'live' && !fromList && ST.api) {   // como o DESK: o endereço certo do filme/episódio é o que o servidor lista no get.php
       say('O servidor recusou o endereço montado pela API. Procurando o endereço na lista dele (até 25 s)…');
       const u2 = await findInList(ST.api, url);
@@ -309,9 +302,9 @@ async function play(title, url, kind, tries = 0, fromList = false) {
     }
     if (tries < retry) {
       const sec = retry === 2 ? 8 : 4;
-      say(`${m} Tentando de novo em ${sec} segundos…`, true, ext);
+      say(`${m} Tentando de novo em ${sec} segundos…`, true);
       setTimeout(() => { if (id === playId && pl.open) play(title, url, kind, tries + 1, true); }, sec * 1000);   // true: a lista do servidor já foi procurada, não repete (era a maior espera)
-    } else say(m, true, ext);
+    } else say(m, true);
   });
   player.play(video, url, fail, kind, { slow, onStatus: (t) => { if (id === playId && pl.open) say(t); } }).catch(fail);
 }

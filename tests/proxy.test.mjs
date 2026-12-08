@@ -96,3 +96,16 @@ test('403 que continua 403 depois da segunda tentativa é repassado como 403', a
   const r = await call(base + '/sempre403', { headers: { 'sec-fetch-site': 'same-origin', 'user-agent': 'Mozilla/5.0 Chrome/120' } });
   assert.equal(r.status, 403); assert.equal(r.headers.get('x-asc-error'), null);
 });
+
+test('parseHead lê status e cabeçalhos da resposta crua e guarda o começo do corpo', async () => {
+  const { parseHead } = await import('../functions/proxy.js');
+  const enc = new TextEncoder();
+  assert.equal(parseHead(enc.encode('HTTP/1.1 206 Partial\r\nContent-Type: video/mp4\r\n')), null);   // ainda incompleto
+  const h = parseHead(enc.encode('HTTP/1.1 206 Partial Content\r\nContent-Type: video/mp4\r\nConnection: close\r\nContent-Range: bytes 0-3/10\r\n\r\nabcd'));
+  assert.equal(h.status, 206);
+  assert.equal(h.headers.get('content-type'), 'video/mp4');
+  assert.equal(h.headers.get('content-range'), 'bytes 0-3/10');
+  assert.equal(h.headers.has('connection'), false);
+  assert.equal(new TextDecoder().decode(h.rest), 'abcd');
+  assert.equal(parseHead(enc.encode('lixo\r\n\r\n')).bad, true);
+});

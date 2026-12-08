@@ -115,6 +115,62 @@ async function attempt(url, headers, o) {
     }
   }
 }
+/* ---------- Pedido "cru" (só filme/série em http://) ----------
+   O fetch() do Cloudflare acrescenta cabeçalhos próprios (cf-connecting-ip, x-forwarded-for, cdn-loop, cf-ray…). Alguns servidores de filmes
+   tratam isso como proxy e respondem 403. Aqui o pedido sai por conexão direta, só com o essencial (igual a um player): Host, User-Agent, Accept e Range.
+   Só é usado depois que o pedido normal foi recusado (401/403/461). O endereço já passou pela checagem de hosts bloqueados. */
+const RAW_HOP = new Set(['connection', 'keep-alive', 'transfer-encoding', 'proxy-connection']);
+/** Lê o início de uma resposta HTTP/1.x (status + cabeçalhos). Devolve { status, headers, rest } ou null se ainda faltam bytes. */
+export function parseHead(buf) {
+  let end = -1;
+  for (let i = 0; i + 3 < buf.length; i++) if (buf[i] === 13 && buf[i + 1] === 10 && buf[i + 2] === 13 && buf[i + 3] === 10) { end = i; break; }
+  if (end < 0) return null;
+  const lines = new TextDecoder('latin1').decode(buf.subarray(0, end)).split('\r\n');
+  const m = /^HTTP\/1\.[01] (\d{3})/.exec(lines[0]);
+  if (!m) return { bad: true };
+  const headers = new Headers();
+  for (const l of lines.slice(1)) {
+    const i = l.indexOf(':'); if (i < 1) continue;
+    const k = l.slice(0, i).trim().toLowerCase();
+    if (RAW_HOP.has(k)) continue;
+    try { headers.append(k, l.slice(i + 1).trim()); } catch { /* cabeçalho inválido: ignora */ }
+  }
+  return { status: +m[1], headers, rest: buf.subarray(end + 4) };
+}
+async function rawOpen(url, headers, o) {
+  const fail = (kind) => Object.assign(new Error(kind), { kind });
+  const port = Number(url.port) || 80;
+  if (url.protocol !== 'http:' || port < 1 || port > 65535) throw fail('net');
+  const { connect } = await import('cloudflare:sockets');
+  const sock = connect({ hostname: url.hostname.replace(/^\[|\]$/g, ''), port });
+  const kill = () => { try { sock.close(); } catch { /* ok */ } };
+  if (o.signal) { if (o.signal.aborted) { kill(); throw fail('aborted'); } o.signal.addEventListener('abort', kill, { once: true }); }
+  const rg = headers.get('range');
+  const req = `${o.method === 'HEAD' ? 'HEAD' : 'GET'} ${url.pathname}${url.search} HTTP/1.0\r\nHost: ${url.host}\r\nUser-Agent: ${VLC_UA}\r\nAccept: */*\r\n${rg && /^bytes=\d*-\d*$/.test(rg) ? `Range: ${rg}\r\n` : ''}Connection: close\r\n\r\n`;
+  let timedOut = false;
+  const t = setTimeout(() => { timedOut = true; kill(); }, o.ms || HEADER_MS);
+  let rd, head = null, buf = new Uint8Array(0);
+  try {
+    const w = sock.writable.getWriter(); await w.write(new TextEncoder().encode(req)); w.releaseLock();
+    rd = sock.readable.getReader();
+    while (!head) {
+      const { done, value } = await rd.read();
+      if (done) break;
+      const b = new Uint8Array(buf.length + value.length); b.set(buf); b.set(value, buf.length); buf = b;
+      if (buf.length > 65536) break;
+      head = parseHead(buf);
+    }
+  } catch { /* cai no erro abaixo */ } finally { clearTimeout(t); }
+  if (!head || head.bad || head.status < 200 || head.status > 599) { kill(); throw fail(timedOut ? 'timeout' : o.signal?.aborted ? 'aborted' : 'net'); }
+  const nobody = o.method === 'HEAD' || head.status === 204 || head.status === 304;
+  if (nobody) kill();
+  const body = nobody ? null : new ReadableStream({
+    start(c) { if (head.rest.length) c.enqueue(head.rest); },
+    async pull(c) { try { const { done, value } = await rd.read(); done ? c.close() : c.enqueue(value); } catch (e) { c.error(e); } },
+    cancel() { kill(); },
+  });
+  return new Response(body, { status: head.status, headers: head.headers });
+}
 /** Abre o endereço seguindo redirecionamentos (até 6). Muitos painéis IPTV recusam (401/403/461) quem não se identifica como player:
  *  uma segunda tentativa como VLC; se também falhar, vale a resposta original. Devolve { res, url } ou { err, why }. */
 async function open(first, headers, o, env) {
@@ -138,6 +194,13 @@ async function open(first, headers, o, env) {
         try {
           const r3 = await attempt(url, h3, o);
           if (r3.status < 400) { drop(res); res = r3; via = 'norange'; } else drop(r3);
+        } catch (e) { if (e.kind === 'aborted') { drop(res); throw e; } }
+      }
+      /* Filme: por último, o pedido cru (sem os cabeçalhos do Cloudflare). */
+      if (RETRY_UA.has(res.status) && o.vod && url.protocol === 'http:') {
+        try {
+          const r4 = await rawOpen(url, headers, o);
+          if (r4.status < 400) { drop(res); res = r4; via = 'raw'; } else drop(r4);
         } catch (e) { if (e.kind === 'aborted') { drop(res); throw e; } }
       }
     } catch (e) {
