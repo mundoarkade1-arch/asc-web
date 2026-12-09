@@ -2,7 +2,7 @@ import { parseM3U, parseM3UStream, MAX_ITEMS } from './m3u.js';
 import { idbGet, idbSet } from './storage.js';
 import * as player from './player.js';
 import { runSplash } from './splash.js';
-import { viaProxy } from './proxy.js';
+import { viaProxy, learnProxy, forgetProxy } from './proxy.js';
 import { liveExt, accountProblem } from './account.js';
 import { catParts, buildCats, isLoop, is24h, group24h } from './cats.js';
 import { findInList } from './vodfix.js';
@@ -24,7 +24,7 @@ let catIdx = null, NOW = null;   // catIdx: itens de cada categoria (para Anteri
 const safe = (u, p = ['https:']) => { try { const x = new URL(u); return p.includes(x.protocol) && !x.username && !x.password ? x.href : ''; } catch { return ''; } };
 const HTTP = ['https:', 'http:'];
 const isImg = (u) => !!safe(u, HTTP);
-const imgSrc = (u) => viaProxy(safe(u, HTTP));
+const imgSrc = (u) => viaProxy(safe(u, HTTP), { img: true });   // imagem não precisa de CORS: https fica direto
 const nm = (s) => String(s ?? '').slice(0, 200);
 const sig = (ms) => (typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(ms) : undefined);   // aparelhos antigos não têm
 const FO = (ms = 120000) => ({ referrerPolicy: 'no-referrer', credentials: 'omit', signal: sig(ms) });   // Xtream com lista grande demora
@@ -134,7 +134,7 @@ const ACT = {
     if (rest.length) return useList(rest[0].id);
     await idbSet('session', null); location.reload();
   },
-  clearFormats() { try { localStorage.removeItem('asc_fu'); localStorage.removeItem('asc_vd'); } catch { /* sem armazenamento */ } cfgMsg = 'Formatos esquecidos: o site testa de novo em cada canal.'; go('config'); },
+  clearFormats() { try { localStorage.removeItem('asc_fu'); localStorage.removeItem('asc_vd'); } catch { /* sem armazenamento */ } forgetProxy(); cfgMsg = 'Formatos e servidores lembrados foram esquecidos: o site testa de novo em cada canal.'; go('config'); },
   async clearCatalog() { for (const e of await getLists()) if (e.mode === 'x') await idbSet(ckey(e), null); cfgMsg = 'Catálogos salvos apagados. Eles voltam a ser baixados da próxima vez.'; go('config'); },
   async wipe() {
     for (const e of await getLists()) await dropList(e.id);
@@ -337,8 +337,10 @@ async function accountWhy() {
   try { return accountProblem(await ST.api.q('', 5000)); } catch { return ''; }
 }
 /* Devolve { m: mensagem, retry: vale tentar de novo sozinho? } */
+const LEARNED = 'Este servidor não deixa o navegador falar direto (CORS). Passando a usar o proxy do site…';
 async function diagnose(url, title, err, outer, kind) {
   const d = await diagnose0(url, title, err, outer);
+  if (d === LEARNED) return { m: d, now: true, nf: false, denied: false, retry: 0 };
   const denied = /HTTP (401|403|461)\b/.test(d), slot = d.startsWith('Limite de telas');
   /* recusa (403) com a conta em dia costuma ser o provedor ainda segurando a tela do canal anterior: vale uma nova tentativa */
   const nf = kind === 'live' && /\(HTTP 404\)/.test(d);   // canal ao vivo 404: costuma ser canal ainda ligando no provedor; vale mais uma tentativa
@@ -366,9 +368,10 @@ async function diagnose0(url, title, err, outer) {
     if (codec) return CODEC;
     return `O servidor respondeu (HTTP ${st}, ${ct || 'sem tipo'}), mas o navegador não conseguiu tocar. ${/4k|hevc|h\.?265/i.test(title) ? 'Canais 4K costumam usar HEVC/H.265, que muitos navegadores não decodificam.' : 'O formato ou codec pode não ser suportado.'}`;
   } catch (e) {
+    if (e?.name !== 'AbortError' && !viaP && learnProxy(url)) return LEARNED;   // o navegador não conseguiu falar direto (CORS): passa a usar o proxy e tenta de novo
     return e?.name === 'AbortError' ? 'O servidor do canal demorou demais para responder (mais de 12 s). Provavelmente está fora do ar.'
       : viaP ? 'Não foi possível falar com o proxy do site. Confira a conexão e se o site está publicado no Cloudflare Workers.'
-      : 'O servidor do canal bloqueia acesso de sites (CORS) ou está offline.';
+      : 'O servidor do canal não aceitou o acesso direto do navegador (CORS) nem pelo proxy, ou está offline.';
   }
 }
 let playId = 0, curCat = '', probeAc = null;
@@ -402,6 +405,7 @@ async function play(title, url, kind, tries = 0, fromList = false) {
   say(slow ? 'Carregando… canais 24 horas e adultos podem demorar alguns segundos para abrir.' : 'Carregando…');
   const fail = (e) => (id !== playId || !pl.open ? Promise.resolve() : diagnose(url, title, e, pac.signal, kind)).then(async (dg) => {
     if (!dg) return;
+    if (dg.now && tries === 0) { say(dg.m); return play(title, url, kind, 1, true); }   // o endereço agora sai pelo proxy (viaProxy já sabe)
     const { m, denied } = dg, retry = slow && dg.nf ? 0 : dg.retry;   // canal lento: o proxy e o player já esperaram bastante
     if (id !== playId || !pl.open) return;
     if (denied && kind !== 'live' && !fromList && ST.api) {   // como o DESK: o endereço certo do filme/episódio é o que o servidor lista no get.php
@@ -475,12 +479,13 @@ $('#form').addEventListener('submit', async (e) => {
   if (Date.now() < lockUntil) { err.textContent = 'Muitas tentativas. Aguarde alguns segundos e tente de novo.'; return; }
   err.textContent = ''; btn.disabled = true; btn.textContent = 'Entrando…';
   try {
-    let sess, notice = '';
+    let sess, notice = '', noScheme = false;
     const keep = $('#keep').checked;
     if (mode === 'x') {
       let base = $('#srv').value.trim(); const u = $('#usr').value.trim(), p = $('#pwd').value;
       if (!base || !u || !p) throw new Error('Preencha servidor, usuário e senha.');
-      if (!/^https?:\/\//i.test(base)) base = 'https://' + base;
+      noScheme = !/^https?:\/\//i.test(base);
+      if (noScheme) base = 'https://' + base;   // sem http:// digitado: tenta https e, se não conectar, http (abaixo)
       base = safe(base, ['https:', 'http:']); if (!base) throw new Error('Endereço do servidor inválido.');
       sess = { mode: 'x', base: base.replace(/\/+$/, ''), u, p };
     } else {
@@ -502,7 +507,11 @@ $('#form').addEventListener('submit', async (e) => {
       sess = { mode: 'm', items };
     }
     btn.textContent = 'Montando catálogo…';
-    await start(sess, keep); fails = 0; $('#pwd').value = ''; $('#mf').value = '';
+    try { await start(sess, keep); } catch (e) {
+      if (!(noScheme && sess.mode === 'x' && /^Não foi possível conectar/.test(e?.message || ''))) throw e;
+      sess = { ...sess, base: sess.base.replace(/^https:/i, 'http:') }; await start(sess, keep);   // a maioria dos painéis IPTV é http
+    }
+    fails = 0; $('#pwd').value = ''; $('#mf').value = '';
     if (keep) { try { await remember(sess); } catch { notice ||= 'Não consegui salvar a lista neste aparelho.'; } }
     adding = null; $('#cx').hidden = true;
     if (notice) $('#main').prepend(h('p', { class: 'empty', role: 'status' }, notice));

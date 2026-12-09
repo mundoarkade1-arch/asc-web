@@ -1,5 +1,7 @@
 // Provedor IPTV de mentira (Xtream): MPEG-TS ao vivo em tempo real, com "soluços" de rede configuráveis.
 import http from 'node:http';
+import https from 'node:https';
+import fs from 'node:fs';
 import { spawn } from 'node:child_process';
 const PORT = +process.env.PROVIDER_PORT || 18081;
 const EVERY = +process.env.JITTER_EVERY_MS || 4000;   // de quanto em quanto tempo a rede "engasga"
@@ -10,8 +12,9 @@ const RATE = process.env.RATE || '';                 // ex.: 0.92 = o provedor e
 const RANDOM = process.env.JITTER_RANDOM === '1';     // soluços de duração e intervalo aleatórios      // quanto tempo o servidor segura os dados (depois solta tudo de uma vez)
 const LIVE = [{ num: 1, name: 'Canal Teste', stream_id: 1, stream_icon: '', category_id: '1' }, { num: 2, name: 'Canal Dois', stream_id: 2, stream_icon: '', category_id: '1' }];
 let open = 0;
-http.createServer((q, r) => {
+const handler = (q, r) => {
   const u = new URL(q.url, 'http://x');
+  if (process.env.HTTPS_PORT && u.pathname === '/player_api.php') r.setHeader('access-control-allow-origin', '*');   // simula provedor que libera CORS só na API, não no stream
   if (u.pathname === '/player_api.php') {
     r.setHeader('content-type', 'application/json');
     const a = u.searchParams.get('action');
@@ -37,4 +40,6 @@ http.createServer((q, r) => {
     return;
   }
   r.statusCode = 404; r.end('x');
-}).listen(PORT, '127.0.0.1', () => console.log('provider', PORT, { EVERY, HOLD }));
+};
+if (process.env.HTTPS_PORT) https.createServer({ key: fs.readFileSync('/tmp/k.pem'), cert: fs.readFileSync('/tmp/c.pem') }, handler).listen(+process.env.HTTPS_PORT, '127.0.0.1');
+http.createServer(handler).listen(PORT, '127.0.0.1', () => console.log('provider', PORT, { EVERY, HOLD }));

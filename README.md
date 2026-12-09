@@ -134,3 +134,9 @@ A mensagem final diz **qual servidor recusou** e depois de quantos redirecioname
 - **Autoproteção:** se o desenho não acompanhar o vídeo (menos de 80% dos quadros em 3 s, típico de aparelho sem GPU), ele se desliga sozinho e não tenta de novo até recarregar a página. Sem GPU, no teste, ele derrubava a imagem de 588 para 188 quadros em 25 s; com a autoproteção ela volta em ~4 s.
 - **Painel de detalhes** agora mostra resolução, quadros por segundo, codec, % de pente e se o desentrelaçador está ligado: com isso dá para saber, em cada canal, se o problema é entrelaçamento, rede (estoque à frente) ou peso do vídeo (quadros perdidos).
 - Para testar com um arquivo `.ts` próprio: `FILE=/caminho/canal.ts tests/harness/run.sh "rótulo" 30 '{"deint":"auto"}'`.
+
+## Servidor https:// sem CORS ("O servidor do canal bloqueia acesso de sites (CORS) ou está offline")
+- **Causa:** endereços `https://` vão direto do navegador ao provedor (sem proxy). Muitos provedores liberam CORS só na API e não no stream; o canal falhava sem plano B. Reproduzido com um provedor https de teste (`HTTPS_PORT=18443` no `tests/harness/mock-provider.mjs`).
+- **Correção** (`assets/js/proxy.js`, `learnProxy`): quando o acesso direto falha por rede/CORS, o servidor é lembrado em `localStorage` (`asc_px`, só `host:porta`, nunca usuário/senha) e a tentativa é refeita na hora pelo proxy do site; nas próximas vezes já vai pelo proxy. Imagens continuam diretas. "Config > Esquecer formatos lembrados" também esquece esses servidores.
+- **Login sem `http://`:** se o endereço for digitado sem o protocolo, o site tenta `https://` e, se não conectar, `http://` (a maioria dos painéis IPTV é http).
+- Se mesmo assim falhar, a mensagem agora diz "não aceitou o acesso direto (CORS) nem pelo proxy, ou está offline": aí o provedor bloqueia os servidores do Cloudflare ou está fora do ar.

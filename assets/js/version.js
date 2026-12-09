@@ -1,4 +1,4 @@
 // Versão do site (aparece em Configurações > Sobre). Suba o número a cada mudança publicada.
-export const VERSION = '2026.12.08.2';
-export const BUILT = '2026-12-08';
+export const VERSION = '2026.12.09.1';
+export const BUILT = '2026-12-09';
 export const LIBS = 'hls.js 1.5.17 · mpegts.js 1.7.3 · lottie-web 5.12.2';
