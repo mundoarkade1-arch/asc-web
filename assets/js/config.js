@@ -1,6 +1,6 @@
 // Tela de Configurações: listas salvas, reprodução, desempenho, diagnóstico, dados e versão.
 // Só monta a tela; quem grava e troca de lista é o app.js (recebe as ações em `act`).
-import { BUF, FMT, cfg, setCfg, hostOf } from './settings.js';
+import { BUF, FMT, DEINT, cfg, setCfg, hostOf } from './settings.js';
 import { VERSION, BUILT, LIBS } from './version.js';
 
 const h = (t, a = {}, ...k) => {
@@ -74,6 +74,7 @@ export function buildConfig({ lists, activeId, msg, act }) {
   root.append(sec('Reprodução ao vivo',
     radios('buf', 'Estoque de segurança', Object.fromEntries(Object.entries(BUF).map(([k, v]) => [k, v.label])), c.buf, (v) => setCfg({ buf: v }), (v) => BUF[v]?.hint),
     radios('fmt', 'Formato preferido do canal', FMT, c.fmt, (v) => setCfg({ fmt: v }), (v) => (v === 'auto' ? 'O site escolhe e lembra o que funcionou em cada canal.' : 'Tenta este formato primeiro; se falhar, usa o outro.')),
+    radios('deint', 'Desentrelaçar a imagem', DEINT, c.deint, (v) => setCfg({ deint: v }), (v) => ({ auto: 'Liga sozinho só nos canais em que o site detectar imagem entrelaçada (efeito de “pente”/piscando em movimento). Comum em canais adultos e 24 h.', on: 'Aplica em todos os canais ao vivo. Pode pesar em aparelho fraco.', off: 'Nunca aplica.' })[v]),
     check('Mostrar detalhes da reprodução', c.dbg, (v) => setCfg({ dbg: v }), 'Painel com formato, estoque à frente, velocidade de download e travadas (também abre tocando no nome do canal).')));
 
   /* ----- desempenho ----- */

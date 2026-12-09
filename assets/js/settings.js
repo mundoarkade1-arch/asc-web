@@ -8,14 +8,15 @@ export const BUF = {
   safe: { label: 'Estável', sec: 8, hint: 'Junta uns 8 s antes de tocar. Para rede ruim ou provedor lento; abre mais devagar e fica ~8 s atrás do ao vivo.' },
 };
 export const FMT = { auto: 'Automático', ts: '.ts (fluxo contínuo)', m3u8: '.m3u8 (HLS)' };
-export const DEFAULTS = Object.freeze({ buf: 'balanced', fmt: 'auto', dbg: false, lite: false });
+export const DEINT = { auto: 'Automático', on: 'Sempre', off: 'Desligado' };   // desentrelaçar a imagem (canais 1080i/576i com "pente")
+export const DEFAULTS = Object.freeze({ buf: 'balanced', fmt: 'auto', deint: 'auto', dbg: false, lite: false });
 const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 const KEY = 'asc_cfg';
 
 /** Aceita só valores conhecidos: o que estiver estragado no armazenamento volta ao padrão. */
 export function sanitize(o) {
   const c = o && typeof o === 'object' ? o : {};
-  return { buf: has(BUF, c.buf) ? c.buf : DEFAULTS.buf, fmt: has(FMT, c.fmt) ? c.fmt : DEFAULTS.fmt, dbg: c.dbg === true, lite: c.lite === true };
+  return { buf: has(BUF, c.buf) ? c.buf : DEFAULTS.buf, fmt: has(FMT, c.fmt) ? c.fmt : DEFAULTS.fmt, deint: has(DEINT, c.deint) ? c.deint : DEFAULTS.deint, dbg: c.dbg === true, lite: c.lite === true };
 }
 let fallback = null;   // navegador sem armazenamento: a escolha vale só até recarregar a página
 export function cfg() {

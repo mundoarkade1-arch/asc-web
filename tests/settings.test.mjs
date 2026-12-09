@@ -3,13 +3,15 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { sanitize, cfg, setCfg, DEFAULTS, upsert, rename, remove, sessOf, activeRef, hostOf, entryOf } from '../assets/js/settings.js';
 import { holdTarget, holdStep } from '../assets/js/player.js';
+import { combScore, COMB_ON } from '../assets/js/deint.js';
 
 const X1 = { mode: 'x', base: 'http://a.test:8080', u: 'u1', p: 'p1' }, X2 = { mode: 'x', base: 'http://b.test', u: 'u2', p: 'p2' };
 
 test('sanitize: valor estranho volta ao padrão', () => {
   assert.deepEqual(sanitize(null), DEFAULTS);
   assert.deepEqual(sanitize({ buf: 'toString', fmt: 'x', dbg: 1, lite: 'sim' }), DEFAULTS);
-  assert.deepEqual(sanitize({ buf: 'safe', fmt: 'ts', dbg: true, lite: true }), { buf: 'safe', fmt: 'ts', dbg: true, lite: true });
+  assert.deepEqual(sanitize({ buf: 'safe', fmt: 'ts', deint: 'on', dbg: true, lite: true }), { buf: 'safe', fmt: 'ts', deint: 'on', dbg: true, lite: true });
+  assert.equal(sanitize({ deint: 'constructor' }).deint, 'auto');
 });
 test('cfg/setCfg: grava, mescla e sobrevive a armazenamento quebrado', () => {
   const mem = {}; globalThis.localStorage = { getItem: (k) => mem[k] ?? null, setItem: (k, v) => { mem[k] = v; } };
@@ -44,4 +46,14 @@ test('estoque de segurança: alvos e decisão de soltar', () => {
   assert.equal(holdStep({ a: 1, target: 3, waited: 8000, idle: 200 }), 'go');   // rede abaixo do tempo real: não espera para sempre
   assert.equal(holdStep({ a: 0, target: 8, waited: 5000, idle: 4000 }), 'go');   // nada chegando: deixa o vigia agir
   assert.equal(holdStep({ a: 1, target: 8, waited: 14999, idle: 0 }), 'wait'); assert.equal(holdStep({ a: 1, target: 8, waited: 15000, idle: 0 }), 'go');
+});
+
+test('detector de pente: entrelaçado passa do limite; liso, linha fina parada e texto não', () => {
+  const w = 96, h = 96, mk = (f) => { const L = new Uint8Array(w * h); for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) L[j * w + i] = f(i, j); return L; };
+  assert.equal(combScore(mk(() => 100), w, h), 0);
+  assert.ok(combScore(mk((i, j) => (j % 2 ? 200 : 50)), w, h) >= COMB_ON);                       // campos alternados: pente puro
+  assert.ok(combScore(mk((i, j) => (j === 40 ? 250 : 100)), w, h) < COMB_ON);                    // sublinhado/placar parado: 1 linha só
+  const T = new Uint8Array(96 * 400).fill(100); for (let j = 200; j < 240; j += 4) T.fill(250, j * 96 + 10, j * 96 + 80);   // bloco de legenda: traços finos em 10 de 400 linhas
+  assert.ok(combScore(T, 96, 400) < COMB_ON);
+  assert.ok(combScore(mk((i, j) => ((i + (j % 2 ? 6 : 0)) % 24 < 12 ? 220 : 40)), w, h) >= COMB_ON);   // borda vertical em movimento: cada campo deslocado
 });

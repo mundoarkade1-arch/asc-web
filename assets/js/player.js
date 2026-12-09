@@ -1,5 +1,6 @@
 import { viaProxy, newToken, tagProxy, releaseToken } from './proxy.js';
 import { cfg, BUF } from './settings.js';
+import { createDetector, COMB_ON } from './deint.js';
 // hls.js e mpegts.js ficam em assets/vendor (versões fixas, sem CDN) e são carregados só quando preciso.
 //
 // Lógica trazida do ASC DESK (src/app.js), que resolveu os canais 24 h / adultos travando e o erro depois de 2-3 trocas de canal:
@@ -134,7 +135,8 @@ export function info(video) {
   if (!R) return null;
   const b = video.buffered, q = video.getVideoPlaybackQuality ? video.getVideoPlaybackQuality() : null;
   let kbps = null; try { const x = R.m === 'ts' && R.inst?.statisticsInfo?.speed; if (x != null && x !== false) kbps = x; else if (R.m === 'hls' && R.inst?.bandwidthEstimate) kbps = R.inst.bandwidthEstimate / 8000; } catch { /* sem a medida */ }
-  return { m: R.m + (R.raw ? ' (direto)' : ''), ahead: b.length ? Math.max(0, b.end(b.length - 1) - video.currentTime) : 0, rate: video.playbackRate, stalls: R.stalls, recon: R.recon, dropped: q ? q.droppedVideoFrames : 0, total: q ? q.totalVideoFrames : 0, mbps: kbps == null ? null : kbps * 8 / 1000, target: R.target || 0, hold: !!R.held };
+  let mi = null; try { mi = R.m === 'ts' ? R.inst?.mediaInfo : null; } catch { /* sem a medida */ }
+  return { vw: video.videoWidth, vh: video.videoHeight, fps: R.fps || 0, codec: mi?.videoCodec ? `${mi.videoCodec}${mi.profile ? ' ' + mi.profile : ''}${mi.level ? ' ' + mi.level : ''}` : '', comb: R.comb == null ? null : R.comb, interlaced: !!R.interlaced, m: R.m + (R.raw ? ' (direto)' : ''), ahead: b.length ? Math.max(0, b.end(b.length - 1) - video.currentTime) : 0, rate: video.playbackRate, stalls: R.stalls, recon: R.recon, dropped: q ? q.droppedVideoFrames : 0, total: q ? q.totalVideoFrames : 0, mbps: kbps == null ? null : kbps * 8 / 1000, target: R.target || 0, hold: !!R.held };
 }
 
 /** Avisa o proxy que o canal foi fechado: ele cancela o que ainda estiver aberto, e o provedor libera a tela mais rápido. */
@@ -153,7 +155,7 @@ export async function play(video, url, onError, kind = 'live', opts = {}) {
   lastProxied = /^http:\/\//i.test(url);
   const fmt = cfg().fmt, target = live ? holdTarget(cfg().buf, slow) : 0;
   const steps = plan(url, kind, { slow, pref: live ? (fmt === 'ts' ? 'ts' : fmt === 'm3u8' ? 'm3u8' : prefGet(url)) : vodGet(url) });   // Configurações > formato preferido vence o que ficou lembrado
-  const r = R = { inst: null, onErr: null, wd: 0, hd: 0, rt: 0, wl: null, ls: [], m: '', done: false, stalls: 0, recon: 0, target, held: false };
+  const r = R = { fps: 0, comb: null, interlaced: false, t0: Date.now(), tk: 0, qa: null, inst: null, onErr: null, wd: 0, hd: 0, rt: 0, wl: null, ls: [], m: '', done: false, stalls: 0, recon: 0, target, held: false };
   const alive = () => my === sid && R === r && !r.done;
   let shown = false;
   const status = (m) => { if (!alive()) return; shown = !!m; try { opts.onStatus?.(m); } catch { /* ok */ } };
@@ -284,8 +286,20 @@ export async function play(video, url, onError, kind = 'live', opts = {}) {
     const rate = bufRate(ahead(), video.playbackRate);
     if (video.playbackRate !== rate) { try { video.playbackRate = rate; } catch { /* ok */ } }
   };
+  /* Medidas para o painel e detecção de imagem entrelaçada (só ao vivo, a cada 3 s, nos 2 primeiros minutos, até achar pente). */
+  const det = createDetector(), hist = [];
+  const observe = () => {
+    if (video.paused || video.readyState < 3) { r.qa = null; return; }
+    const now = Date.now(), q = video.getVideoPlaybackQuality?.();
+    if (q && (!r.qa || now - r.qa.t >= 900)) { if (r.qa) r.fps = Math.max(0, (q.totalVideoFrames - r.qa.n) / ((now - r.qa.t) / 1000)); r.qa = { t: now, n: q.totalVideoFrames }; }
+    if (!live || r.interlaced || now - r.t0 > 120000 || ++r.tk % 3) return;
+    const c = det.sample(video); if (c == null) return;
+    r.comb = c; hist.push(c); if (hist.length > 4) hist.shift();
+    if (hist.filter((x) => x >= COMB_ON).length >= 2) { r.interlaced = true; try { opts.onInterlaced?.(true); } catch { /* ok */ } }
+  };
   const tick = () => {
     if (!alive()) return;
+    observe();
     if (userPaused || video.seeking) { stuck = 0; return; }
     if (hold.on && Date.now() - hold.grow < 3000) { stuck = 0; return; }   // juntando estoque (e chegando vídeo): não é travamento
     if (video.paused && !video.ended) video.play().catch(() => {});

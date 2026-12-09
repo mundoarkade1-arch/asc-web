@@ -8,6 +8,7 @@ import { catParts, buildCats, isLoop, is24h, group24h } from './cats.js';
 import { findInList } from './vodfix.js';
 import { cfg, upsert, rename, remove, sessOf, activeRef } from './settings.js';
 import { buildConfig } from './config.js';
+import { createDeinterlacer } from './deint.js';
 
 document.documentElement.classList.toggle('lite', cfg().lite);   // Configurações > Modo leve
 
@@ -312,7 +313,7 @@ function browse(tab, start, m) {
 }
 
 /* ---------- reprodução ---------- */
-const pl = $('#pl'), ov = $('#ov'), ovt = $('#ovt'), ova = $('#ova'), video = $('#video'), dbg = $('#dbg');
+const pl = $('#pl'), ov = $('#ov'), ovt = $('#ovt'), ova = $('#ova'), video = $('#video'), dbg = $('#dbg'), dei = createDeinterlacer(video, $('#dei'));
 /* say(texto, erro?, botões?): o aviso sobre o vídeo; os botões (opcionais) aparecem embaixo do texto. */
 const say = (t, e = false, acts = null) => { ovt.textContent = t; ov.classList.toggle('e', e); ova.replaceChildren(...(acts || [])); ova.hidden = !acts; ov.hidden = !t; };
 const CODEC = 'O navegador não consegue tocar este formato ou codec (comum em .mkv/.avi com áudio AC3/DTS ou vídeo HEVC/H.265, que é o caso de muitos canais 4K). Tente outro item ou outro navegador.';
@@ -390,6 +391,7 @@ async function waitSlot(id) {
 }
 async function play(title, url, kind, tries = 0, fromList = false) {
   const id = ++playId, live = kind === 'live', slow = live && isLoop(title, curCat);   // canal 24 h / adulto: abre pelo .ts, espera mais, reconecta sozinho
+  dei.set(kind === 'live' && cfg().deint === 'on');   // 'Automático' liga quando o player detectar pente (onInterlaced)
   player.stop(video); player.release();   // solta o vídeo anterior ANTES de esperar o provedor liberar a tela (senão o site espera por uma tela que ele mesmo segura)
   probeAc?.abort(); const pac = probeAc = new AbortController();   // as consultas do canal anterior param junto
   $('#plt').textContent = title; say('Carregando…'); if (!pl.open) { pl.showModal(); document.documentElement.classList.add('playing'); if (cfg().dbg && dbg.hidden) dbgToggle(); }
@@ -414,17 +416,18 @@ async function play(title, url, kind, tries = 0, fromList = false) {
       setTimeout(() => { if (id === playId && pl.open) play(title, url, kind, tries + 1, true); }, sec * 1000);   // true: a lista do servidor já foi procurada, não repete (era a maior espera)
     } else say(m, true, live ? [h('button', { class: 'btn', type: 'button', onclick: () => play(title, url, kind) }, 'Tentar de novo'), ...($('#pln').hidden ? [] : [h('button', { class: 'btn ghost', type: 'button', onclick: () => stepTo(1) }, 'Próximo canal ›')])] : null);
   });
-  player.play(video, url, fail, kind, { slow, onStatus: (t) => { if (id === playId && pl.open) say(t); } }).catch(fail);
+  player.play(video, url, fail, kind, { slow, onStatus: (t) => { if (id === playId && pl.open) say(t); }, onInterlaced: () => { if (id === playId && cfg().deint === 'auto') dei.set(true); } }).catch(fail);
 }
 video.addEventListener('playing', () => say(''));
 video.addEventListener('waiting', () => say('Carregando…'));
-pl.addEventListener('close', () => { document.documentElement.classList.remove('playing'); playId++; probeAc?.abort(); player.stop(video); player.release(); dbg.hidden = true; clearInterval(dbgT); });   // release: o proxy cancela o que sobrou e o provedor libera a tela
+pl.addEventListener('close', () => { document.documentElement.classList.remove('playing'); dei.set(false); playId++; probeAc?.abort(); player.stop(video); player.release(); dbg.hidden = true; clearInterval(dbgT); });   // release: o proxy cancela o que sobrou e o provedor libera a tela
 $('#plx').onclick = () => pl.close();
+if (pl.requestFullscreen) $('#plf').onclick = () => { if (document.fullscreenElement) document.exitFullscreen(); else pl.requestFullscreen().catch(() => {}); }; else $('#plf').hidden = true;   // tela cheia da janela toda (a nativa do vídeo pegaria só o vídeo, sem o desentrelaçador)
 /* Detalhes da reprodução (toque no título do canal, ou tecla i): para medir se o canal está rodando liso. */
 let dbgT = 0;
 const dbgDraw = () => {
   const i = player.info(video);
-  dbg.textContent = i ? `Formato: ${i.m}\nEstoque à frente: ${i.ahead.toFixed(1)} s${i.target ? ` (alvo ${i.target} s${i.hold ? ', juntando…' : ''})` : ''}\nDownload: ${i.mbps == null ? '—' : i.mbps.toFixed(1) + ' Mbit/s'}\nVelocidade: ${i.rate.toFixed(2)}x\nTravadas: ${i.stalls}\nReconexões: ${i.recon}\nQuadros perdidos: ${i.dropped} de ${i.total}` : 'Sem reprodução.';
+  dbg.textContent = i ? `Formato: ${i.m}\nImagem: ${i.vw}x${i.vh}${i.fps ? ` · ${i.fps.toFixed(0)} fps` : ''}${i.codec ? ` · ${i.codec}` : ''}\nPente (entrelaçado): ${i.comb == null ? 'medindo…' : i.comb.toFixed(1) + '% das linhas'}${i.interlaced ? ' → entrelaçado' : ''}${dei.active ? ' · desentrelaçador ligado' : dei.failed ? ' · desentrelaçador desligado (o aparelho não acompanhou)' : ''}\nEstoque à frente: ${i.ahead.toFixed(1)} s${i.target ? ` (alvo ${i.target} s${i.hold ? ', juntando…' : ''})` : ''}\nDownload: ${i.mbps == null ? '—' : i.mbps.toFixed(1) + ' Mbit/s'}\nVelocidade: ${i.rate.toFixed(2)}x\nTravadas: ${i.stalls}\nReconexões: ${i.recon}\nQuadros perdidos: ${i.dropped} de ${i.total}` : 'Sem reprodução.';
 };
 const dbgToggle = () => { dbg.hidden = !dbg.hidden; clearInterval(dbgT); if (!dbg.hidden) { dbgDraw(); dbgT = setInterval(() => { if (dbg.hidden || !pl.open) clearInterval(dbgT); else dbgDraw(); }, 1000); } };
 $('#plt').onclick = dbgToggle; $('#plt').title = 'Toque para ver os detalhes da reprodução (ou aperte i)';

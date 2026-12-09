@@ -34,3 +34,7 @@ html.lite .slide .bg{filter:brightness(.45)}
 .cfg-opt input:focus-visible+span{outline:2px solid var(--tx);outline-offset:2px}
 .cfg-chk{align-items:flex-start;margin:6px 0}.cfg-chk small{display:block;margin-top:2px;color:var(--mut);line-height:1.4}
 .cfg-about{display:grid;grid-template-columns:auto 1fr;gap:6px 16px;margin:0 0 8px}.cfg-about dt{color:var(--mut)}.cfg-about dd{margin:0;overflow-wrap:anywhere}
+
+/* Desentrelaçador: o canvas cobre o vídeo, menos a faixa de baixo onde ficam os controles nativos. */
+#dei{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none;clip-path:inset(0 0 64px 0)}
+#dei[hidden]{display:none}
