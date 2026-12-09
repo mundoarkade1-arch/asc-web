@@ -1,4 +1,5 @@
 import { viaProxy, newToken, tagProxy, releaseToken } from './proxy.js';
+import { cfg, BUF } from './settings.js';
 // hls.js e mpegts.js ficam em assets/vendor (versões fixas, sem CDN) e são carregados só quando preciso.
 //
 // Lógica trazida do ASC DESK (src/app.js), que resolveu os canais 24 h / adultos travando e o erro depois de 2-3 trocas de canal:
@@ -6,7 +7,7 @@ import { viaProxy, newToken, tagProxy, releaseToken } from './proxy.js';
 //  • canais 24 h / adultos ("lentos"): abrem pelo .ts primeiro, esperam mais, guardam mais vídeo e lembram qual formato abriu;
 //  • canal ao vivo nunca desiste depois que abriu: avisa na tela e reconecta sozinho com espera crescente (2 → 20 s);
 //  • vigia: se a imagem para, tenta recuperar (hls.js/mpegts.js) e, se não voltar, reconecta;
-//  • estabilizador: toca um pouco mais devagar (0,92x a 0,97x) para refazer o estoque de vídeo em vez de congelar.
+//  • estoque de segurança (.ts ao vivo): segura a imagem até juntar alguns segundos à frente, antes de começar e depois de cada parada (ver holdTarget); a velocidade fica sempre 1x.
 const LIB = { hls: 'hls.min.js', ts: 'mpegts.js' };
 const cache = {};
 const load = (name) => (cache[name] ??= new Promise((res, rej) => {
@@ -74,12 +75,13 @@ export function plan(url, kind = 'live', { slow = false, pref = '' } = {}) {
 const HS = { manifestLoadingTimeOut: 24000, manifestLoadingMaxRetry: 1, manifestLoadingRetryDelay: 600,   // o proxy espera até 20 s pelo provedor: o hls.js não pode desistir antes e pedir de novo
   levelLoadingTimeOut: 20000, levelLoadingMaxRetry: 3, levelLoadingRetryDelay: 600,
   fragLoadingTimeOut: 25000, fragLoadingMaxRetry: 6, fragLoadingRetryDelay: 500, fragLoadingMaxRetryTimeout: 8000,
-  maxBufferHole: 3, nudgeMaxRetry: 12, liveSyncDurationCount: 4, maxBufferLength: 30, maxMaxBufferLength: 60, maxBufferSize: 60e6 };
-const hlsConfig = (lv, first, slow, c) => ({
+  maxBufferHole: 3, nudgeMaxRetry: 12, maxBufferLength: 30, maxMaxBufferLength: 60, maxBufferSize: 60e6 };
+const SYNC = { low: 3, balanced: 4, safe: 6 };   // trechos de folga do hls.js ao vivo, conforme o estoque de segurança
+const hlsConfig = (lv, first, slow, c, buf = 'balanced') => ({
   xhrSetup: (x, u) => { x.open('GET', tagProxy(u, { c, s: slow }), true); },   // trechos e chaves também levam o número do canal
   enableWorker: true, lowLatencyMode: false, startFragPrefetch: true, capLevelToPlayerSize: true, testBandwidth: false, progressive: false,
   capLevelOnFPSDrop: true, maxBufferLength: lv ? 15 : 30, maxMaxBufferLength: lv ? 30 : 60, maxBufferSize: lv ? 30e6 : 60e6, backBufferLength: lv ? 5 : 20,
-  liveSyncDurationCount: lv ? 4 : 3, liveMaxLatencyDurationCount: lv ? 16 : Infinity, maxBufferHole: 1.2, nudgeMaxRetry: 8,
+  liveSyncDurationCount: lv ? SYNC[buf] || 4 : 3, liveMaxLatencyDurationCount: lv ? (SYNC[buf] || 4) * 4 : Infinity, maxBufferHole: 1.2, nudgeMaxRetry: 8,
   manifestLoadingTimeOut: first ? 12000 : 15000, manifestLoadingMaxRetry: first ? 1 : 3, manifestLoadingRetryDelay: 600,
   levelLoadingTimeOut: first ? 10000 : 12000, levelLoadingMaxRetry: first ? 2 : 4, levelLoadingRetryDelay: 600,
   fragLoadingTimeOut: first ? 12000 : 20000, fragLoadingMaxRetry: first ? 3 : 6, fragLoadingRetryDelay: 500, fragLoadingMaxRetryTimeout: 8000,
@@ -89,6 +91,18 @@ const hlsConfig = (lv, first, slow, c) => ({
 /* Velocidade do vídeo ao vivo (.ts): sempre 1x. Só acelera 5% se o atraso passar de 20 s (e volta a 1x abaixo de 12 s), para não acumular atraso.
    Antes o site tocava a 0,92x/0,97x quando o estoque ficava baixo: a imagem parecia em câmera lenta e o som "tremia" nos canais 24 h / adultos. Nunca desacelera. */
 export const bufRate = (a, cur = 1) => (a > (cur > 1 ? 12 : 20) ? 1.05 : 1);
+
+/* Estoque de segurança (.ts ao vivo): antes de começar, e sempre que a imagem esvazia o estoque, o vídeo fica parado até juntar `alvo` segundos à frente.
+   O provedor continua mandando em tempo real enquanto isso, então esperar N segundos cria N segundos de folga contra a oscilação da rede.
+   Sem isso o .ts toca colado no ao vivo (estoque ~0) e cada soluço vira uma micro-parada: a imagem "anda em câmera lenta". Custo: o canal fica N s atrás do ao vivo. */
+export const holdTarget = (buf, slow = false) => { const s = Object.prototype.hasOwnProperty.call(BUF, buf) ? BUF[buf].sec : 0; return s > 0 && slow ? s + 2 : s; };
+/** Chamada a cada 250 ms enquanto segura. a = segundos à frente; waited = ms segurando; idle = ms sem o estoque crescer. */
+export function holdStep({ a, target, waited, idle }) {
+  if (a >= target) return 'go';                                        // folga formada
+  if (waited >= Math.min(15000, target * 2000 + 2000)) return 'go';   // a rede entrega menos que o tempo real: esperar mais não resolve
+  if (idle >= 4000) return 'go';                                       // nada chegando: deixa o vigia recuperar
+  return 'wait';
+}
 
 let R = null, sid = 0, lastProxied = false;   // R = reprodução atual; sid muda a cada stop(): respostas atrasadas de uma tentativa antiga são ignoradas
 
@@ -102,7 +116,7 @@ function teardown(video) {
 export function stop(video) {
   sid++;
   if (R) {
-    clearInterval(R.wd); clearTimeout(R.rt);
+    clearInterval(R.wd); clearInterval(R.hd); clearTimeout(R.rt);
     teardown(video);
     for (const [t, f] of R.ls) video.removeEventListener(t, f);
     if (R.wl) removeEventListener('online', R.wl);
@@ -119,7 +133,8 @@ export function preload() { load('hls').catch(() => {}); load('ts').catch(() => 
 export function info(video) {
   if (!R) return null;
   const b = video.buffered, q = video.getVideoPlaybackQuality ? video.getVideoPlaybackQuality() : null;
-  return { m: R.m + (R.raw ? ' (direto)' : ''), ahead: b.length ? Math.max(0, b.end(b.length - 1) - video.currentTime) : 0, rate: video.playbackRate, stalls: R.stalls, recon: R.recon, dropped: q ? q.droppedVideoFrames : 0, total: q ? q.totalVideoFrames : 0 };
+  let kbps = null; try { const x = R.m === 'ts' && R.inst?.statisticsInfo?.speed; if (x != null && x !== false) kbps = x; else if (R.m === 'hls' && R.inst?.bandwidthEstimate) kbps = R.inst.bandwidthEstimate / 8000; } catch { /* sem a medida */ }
+  return { m: R.m + (R.raw ? ' (direto)' : ''), ahead: b.length ? Math.max(0, b.end(b.length - 1) - video.currentTime) : 0, rate: video.playbackRate, stalls: R.stalls, recon: R.recon, dropped: q ? q.droppedVideoFrames : 0, total: q ? q.totalVideoFrames : 0, mbps: kbps == null ? null : kbps * 8 / 1000, target: R.target || 0, hold: !!R.held };
 }
 
 /** Avisa o proxy que o canal foi fechado: ele cancela o que ainda estiver aberto, e o provedor libera a tela mais rápido. */
@@ -136,8 +151,9 @@ export async function play(video, url, onError, kind = 'live', opts = {}) {
   stop(video);
   const my = sid, live = kind === 'live', slow = live && !!opts.slow, token = newToken();
   lastProxied = /^http:\/\//i.test(url);
-  const steps = plan(url, kind, { slow, pref: live ? prefGet(url) : vodGet(url) });
-  const r = R = { inst: null, onErr: null, wd: 0, rt: 0, wl: null, ls: [], m: '', done: false, stalls: 0, recon: 0 };
+  const fmt = cfg().fmt, target = live ? holdTarget(cfg().buf, slow) : 0;
+  const steps = plan(url, kind, { slow, pref: live ? (fmt === 'ts' ? 'ts' : fmt === 'm3u8' ? 'm3u8' : prefGet(url)) : vodGet(url) });   // Configurações > formato preferido vence o que ficou lembrado
+  const r = R = { inst: null, onErr: null, wd: 0, hd: 0, rt: 0, wl: null, ls: [], m: '', done: false, stalls: 0, recon: 0, target, held: false };
   const alive = () => my === sid && R === r && !r.done;
   let shown = false;
   const status = (m) => { if (!alive()) return; shown = !!m; try { opts.onStatus?.(m); } catch { /* ok */ } };
@@ -146,11 +162,22 @@ export async function play(video, url, onError, kind = 'live', opts = {}) {
   const stallLog = [];   // quando o .ts parou (para trocar para .m3u8 se travar demais)
   const step = (k) => steps[(base + k) % steps.length];
   const later = (f, ms) => { clearTimeout(r.rt); r.rt = setTimeout(() => { if (alive()) f(); }, ms); };
-  const ahead = () => { const b = video.buffered; return b.length ? b.end(b.length - 1) - video.currentTime : 0; };
+  const ahead = () => { const b = video.buffered, t = video.currentTime; for (let k = b.length - 1; k >= 0; k--) if (t >= b.start(k) - 0.1 && t <= b.end(k)) return b.end(k) - t; return 0; };   // só o trecho contínuo à frente
+  /* Segurar a imagem até juntar o estoque (ver holdTarget). hold.since/grow/a acompanham se o estoque está crescendo. */
+  const hold = { on: false, since: 0, grow: 0, a: 0 };
+  const holdOn = () => { hold.on = r.held = true; hold.since = hold.grow = Date.now(); hold.a = ahead(); };
+  const holdOff = () => { if (!hold.on) return; hold.on = r.held = false; video.play().catch(() => {}); };
+  const holdStart = () => { if (!live || r.m !== 'ts' || target <= 0 || hold.on || userPaused) return; holdOn(); try { video.pause(); } catch { /* ok */ } };
+  const holdTick = () => {
+    if (!alive() || !hold.on) return;
+    const a = ahead(), now = Date.now();
+    if (a > hold.a + 0.05) { hold.a = a; hold.grow = now; }
+    if (holdStep({ a, target, waited: now - hold.since, idle: now - hold.grow }) === 'go') holdOff();
+  };
 
   const giveUp = (err) => {
     if (!alive()) return;
-    r.done = true; clearInterval(r.wd); clearTimeout(r.rt); teardown(video);
+    r.done = true; clearInterval(r.wd); clearInterval(r.hd); clearTimeout(r.rt); teardown(video);
     onError(err || last || video.error || new Error('fail'));
   };
   /* A forma atual não abriu: tenta a próxima. Acabaram as formas: ao vivo reconecta; filme/série desiste e deixa o app explicar o motivo. */
@@ -200,6 +227,8 @@ export async function play(video, url, onError, kind = 'live', opts = {}) {
   const run = async (s) => {
     if (!alive()) return;
     started = false; stuck = 0; lastT = -1; r.m = s.m; r.raw = !!s.raw;
+    hold.on = r.held = false;
+    if (live && s.m === 'ts' && target > 0) holdOn();   // começa segurando: o vídeo só toca depois de juntar o estoque
     const src = s.raw ? s.url : viaProxy(s.url, { c: token, s: slow, v: !live, f: slow });   // raw: sem proxy, o navegador pede direto ao servidor
     if (s.m === 'direct') {
       r.onErr = () => next(video.error);
@@ -210,7 +239,7 @@ export async function play(video, url, onError, kind = 'live', opts = {}) {
       if (!alive()) return;
       const H = window.Hls;
       if (H?.isSupported()) {
-        const mine = new H(hlsConfig(live, live && steps.length > 1 && !slow, slow, token)); r.inst = mine;
+        const mine = new H(hlsConfig(live, live && steps.length > 1 && !slow, slow, token, cfg().buf)); r.inst = mine;
         mine.on(H.Events.ERROR, (_, d) => {
           if (r.inst !== mine || !alive()) return;   // evento de uma tentativa já encerrada
           const cd = d.response?.code, deny = [401, 403, 404, 410].includes(cd);
@@ -246,7 +275,7 @@ export async function play(video, url, onError, kind = 'live', opts = {}) {
       });
       mine.load();
     }
-    video.play().catch(() => {});
+    if (!hold.on) video.play().catch(() => {});
   };
 
   /* Vigia: a cada segundo confere se a imagem anda; se parar, recupera sozinho (ao vivo) ou tenta a outra forma (se nem abriu). */
@@ -258,6 +287,7 @@ export async function play(video, url, onError, kind = 'live', opts = {}) {
   const tick = () => {
     if (!alive()) return;
     if (userPaused || video.seeking) { stuck = 0; return; }
+    if (hold.on && Date.now() - hold.grow < 3000) { stuck = 0; return; }   // juntando estoque (e chegando vídeo): não é travamento
     if (video.paused && !video.ended) video.play().catch(() => {});
     const t = video.currentTime, adv = Math.abs(t - lastT) > 0.25; lastT = t;
     if (adv && video.readyState >= 2) {
@@ -274,10 +304,11 @@ export async function play(video, url, onError, kind = 'live', opts = {}) {
     if (stuck >= lim) recover();
   };
   const on = (t, f) => { r.ls.push([t, f]); video.addEventListener(t, f); };
-  on('pause', () => { userPaused = !video.ended && !video.seeking; });
-  on('play', () => { userPaused = false; });
+  on('pause', () => { if (hold.on) return; userPaused = !video.ended && !video.seeking; });   // a pausa do estoque não é do usuário
+  on('play', () => { userPaused = false; if (hold.on) holdOff(); });   // o usuário mandou tocar: não segura mais
   on('waiting', () => {
     const now = Date.now();
+    if (started && !hold.on && ahead() < 0.3) holdStart();   // o estoque acabou: segura até juntar de novo (em vez de micro-paradas)
     if (!(started && live && now - stallAt > 3000)) return;
     stallAt = now; r.stalls++;
     /* .ts travando de novo e de novo: o .m3u8 guarda uns 3 trechos à frente e aguenta melhor o vai-e-vem da rede. Troca uma vez e lembra para este canal. */
@@ -295,6 +326,6 @@ export async function play(video, url, onError, kind = 'live', opts = {}) {
     if (!live) return giveUp(video.error);
     if (++rc >= 3) reconnect('Falha ao decodificar o vídeo'); else restart(800);
   });
-  r.wd = setInterval(tick, 1000);
+  r.wd = setInterval(tick, 1000); r.hd = setInterval(holdTick, 250);
   next();
 }

@@ -6,6 +6,10 @@ import { viaProxy } from './proxy.js';
 import { liveExt, accountProblem } from './account.js';
 import { catParts, buildCats, isLoop, is24h, group24h } from './cats.js';
 import { findInList } from './vodfix.js';
+import { cfg, upsert, rename, remove, sessOf, activeRef } from './settings.js';
+import { buildConfig } from './config.js';
+
+document.documentElement.classList.toggle('lite', cfg().lite);   // Configurações > Modo leve
 
 const $ = (s) => document.querySelector(s);
 const h = (t, a = {}, ...k) => {
@@ -88,6 +92,63 @@ function apply(items) {
   ST.cats = { live: buildCats(items.live, 'live'), movie: buildCats(items.movie, 'movie'), series: buildCats(items.series, 'series') };
 }
 /* cache=true (só com "Manter conectado"): o catálogo da última vez aparece na hora e é trocado pelo do servidor quando ele responder. */
+/* ---------- listas salvas (biblioteca no IndexedDB; a sessão ativa guarda só a referência) ---------- */
+const getLists = async () => { const a = await idbGet('lists'); return Array.isArray(a) ? a : []; };
+/** Guarda a lista na biblioteca e a marca como ativa. Devolve a sessão já com id. */
+async function remember(sess, name) {
+  const { lists, entry } = upsert(await getLists(), sess, { id: sess.id, name });
+  await idbSet('lists', lists);
+  if (sess.mode === 'm') await idbSet('lst:' + entry.id, sess.items);
+  const s = { ...sess, id: entry.id };
+  await idbSet('session', activeRef(s)); ST.sess = s;
+  return s;
+}
+async function loadList(id) {
+  const e = (await getLists()).find((x) => x.id === id);
+  if (!e) return null;
+  if (e.mode === 'x') return sessOf(e);
+  const items = await idbGet('lst:' + id);
+  return Array.isArray(items) ? sessOf(e, items) : null;
+}
+async function dropList(id) {
+  const ls = await getLists(), e = ls.find((x) => x.id === id);
+  await idbSet('lists', remove(ls, id)); await idbSet('lst:' + id, null);
+  if (e?.mode === 'x') await idbSet(ckey(e), null);
+}
+let cfgMsg = '', adding = null;   // adding: sessão que estava aberta enquanto se adiciona outra lista
+async function useList(id) {
+  const prev = { s: ST.sess, a: ST.api }, s = await loadList(id);
+  if (!s) { cfgMsg = 'Não encontrei essa lista.'; return go('config'); }
+  try { await start(s, true); await idbSet('session', activeRef(s)); }
+  catch (e) { ST.sess = prev.s; ST.api = prev.a; cfgMsg = 'Não consegui abrir essa lista: ' + (e.message || 'erro de rede'); go('config'); }
+}
+const ACT = {
+  use: useList,
+  add() { adding = { s: ST.sess, a: ST.api }; $('#app').hidden = true; $('#auth').hidden = false; $('#cx').hidden = false; $('#keep').checked = true; $('#err').textContent = ''; $('#srv').focus({ preventScroll: true }); },
+  async rename(id, name) { await idbSet('lists', rename(await getLists(), id, name)); go('config'); },
+  async del(id) {
+    await dropList(id);
+    if (id !== ST.sess?.id) { cfgMsg = 'Lista removida.'; return go('config'); }
+    const rest = await getLists();
+    if (rest.length) return useList(rest[0].id);
+    await idbSet('session', null); location.reload();
+  },
+  clearFormats() { try { localStorage.removeItem('asc_fu'); localStorage.removeItem('asc_vd'); } catch { /* sem armazenamento */ } cfgMsg = 'Formatos esquecidos: o site testa de novo em cada canal.'; go('config'); },
+  async clearCatalog() { for (const e of await getLists()) if (e.mode === 'x') await idbSet(ckey(e), null); cfgMsg = 'Catálogos salvos apagados. Eles voltam a ser baixados da próxima vez.'; go('config'); },
+  async wipe() {
+    for (const e of await getLists()) await dropList(e.id);
+    await idbSet('lists', []); await idbSet('session', null); await idbSet('fav', null);
+    try { localStorage.removeItem('asc_fu'); localStorage.removeItem('asc_vd'); localStorage.removeItem('asc_cfg'); } catch { /* ok */ }
+    location.reload();
+  },
+};
+async function config(m) {
+  const msg = cfgMsg; cfgMsg = '';
+  const lists = await getLists();
+  if (ST.tab !== 'config') return;
+  m.replaceChildren(buildConfig({ lists, activeId: ST.sess?.id, msg, act: ACT }));
+}
+
 async function start(sess, cache = false) {
   ST.sess = sess;
   $('#auth').hidden = true; $('#app').hidden = false; skeleton();
@@ -179,6 +240,7 @@ function go(tab, start = '') {
   ST.tab = tab; clearInterval(heroTimer); onFav = null;
   document.querySelectorAll('#nav [data-tab]').forEach((b) => b.setAttribute('aria-current', b.dataset.tab === tab));
   const m = $('#main');
+  if (tab === 'config') { config(m); return; }
   if (tab === 'home') {
     const rows = [secRow('Jogos do dia'), hero(), favRow(), secRow('Canais abertos'), row('movie'), row('series'), secRow('Esportes')];
     if (ST.items.live.length && !rows[0] && !rows[3] && !rows[6]) rows.push(row('live'));   // lista sem essas seções: mostra a TV ao vivo inteira
@@ -330,7 +392,7 @@ async function play(title, url, kind, tries = 0, fromList = false) {
   const id = ++playId, live = kind === 'live', slow = live && isLoop(title, curCat);   // canal 24 h / adulto: abre pelo .ts, espera mais, reconecta sozinho
   player.stop(video); player.release();   // solta o vídeo anterior ANTES de esperar o provedor liberar a tela (senão o site espera por uma tela que ele mesmo segura)
   probeAc?.abort(); const pac = probeAc = new AbortController();   // as consultas do canal anterior param junto
-  $('#plt').textContent = title; say('Carregando…'); if (!pl.open) pl.showModal();
+  $('#plt').textContent = title; say('Carregando…'); if (!pl.open) { pl.showModal(); document.documentElement.classList.add('playing'); if (cfg().dbg && dbg.hidden) dbgToggle(); }
   /* Canal ao vivo na 1ª tentativa: sem checagem de tela antes (era uma ida e volta ao provedor a cada canal; se faltar tela, a repetição abaixo trata).
      Filme/série e novas tentativas: confere se há tela livre. */
   if (live && tries === 0) await sleep(ZAP_MS); else if (!(await waitSlot(id))) return;
@@ -356,13 +418,13 @@ async function play(title, url, kind, tries = 0, fromList = false) {
 }
 video.addEventListener('playing', () => say(''));
 video.addEventListener('waiting', () => say('Carregando…'));
-pl.addEventListener('close', () => { playId++; probeAc?.abort(); player.stop(video); player.release(); dbg.hidden = true; clearInterval(dbgT); });   // release: o proxy cancela o que sobrou e o provedor libera a tela
+pl.addEventListener('close', () => { document.documentElement.classList.remove('playing'); playId++; probeAc?.abort(); player.stop(video); player.release(); dbg.hidden = true; clearInterval(dbgT); });   // release: o proxy cancela o que sobrou e o provedor libera a tela
 $('#plx').onclick = () => pl.close();
 /* Detalhes da reprodução (toque no título do canal, ou tecla i): para medir se o canal está rodando liso. */
 let dbgT = 0;
 const dbgDraw = () => {
   const i = player.info(video);
-  dbg.textContent = i ? `Formato: ${i.m}\nEstoque à frente: ${i.ahead.toFixed(1)} s\nVelocidade: ${i.rate.toFixed(2)}x\nTravadas: ${i.stalls}\nReconexões: ${i.recon}\nQuadros perdidos: ${i.dropped} de ${i.total}` : 'Sem reprodução.';
+  dbg.textContent = i ? `Formato: ${i.m}\nEstoque à frente: ${i.ahead.toFixed(1)} s${i.target ? ` (alvo ${i.target} s${i.hold ? ', juntando…' : ''})` : ''}\nDownload: ${i.mbps == null ? '—' : i.mbps.toFixed(1) + ' Mbit/s'}\nVelocidade: ${i.rate.toFixed(2)}x\nTravadas: ${i.stalls}\nReconexões: ${i.recon}\nQuadros perdidos: ${i.dropped} de ${i.total}` : 'Sem reprodução.';
 };
 const dbgToggle = () => { dbg.hidden = !dbg.hidden; clearInterval(dbgT); if (!dbg.hidden) { dbgDraw(); dbgT = setInterval(() => { if (dbg.hidden || !pl.open) clearInterval(dbgT); else dbgDraw(); }, 1000); } };
 $('#plt').onclick = dbgToggle; $('#plt').title = 'Toque para ver os detalhes da reprodução (ou aperte i)';
@@ -401,7 +463,8 @@ let mode = 'x';
 const setMode = (m) => { mode = m; $('#t-x').setAttribute('aria-selected', m === 'x'); $('#t-m').setAttribute('aria-selected', m === 'm'); $('#p-x').hidden = m !== 'x'; $('#p-m').hidden = m !== 'm'; $('#err').textContent = ''; };
 $('#t-x').onclick = () => setMode('x'); $('#t-m').onclick = () => setMode('m');
 document.querySelectorAll('#nav [data-tab]').forEach((b) => b.addEventListener('click', () => { go(b.dataset.tab); $('#main').focus({ preventScroll: true }); }));
-$('#out').onclick = async () => { await idbSet('session', null); if (ST.sess?.mode === 'x') await idbSet(ckey(ST.sess), null); location.reload(); };
+$('#out').onclick = async () => { if (ST.sess?.id) return ACT.del(ST.sess.id); await idbSet('session', null); if (ST.sess?.mode === 'x') await idbSet(ckey(ST.sess), null); location.reload(); };   // Sair remove a lista em uso; se sobrar outra salva, abre ela
+$('#cx').onclick = () => { if (adding) { ST.sess = adding.s; ST.api = adding.a; } adding = null; $('#cx').hidden = true; $('#err').textContent = ''; $('#auth').hidden = true; $('#app').hidden = false; go('config'); };
 
 $('#form').addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -410,6 +473,7 @@ $('#form').addEventListener('submit', async (e) => {
   err.textContent = ''; btn.disabled = true; btn.textContent = 'Entrando…';
   try {
     let sess, notice = '';
+    const keep = $('#keep').checked;
     if (mode === 'x') {
       let base = $('#srv').value.trim(); const u = $('#usr').value.trim(), p = $('#pwd').value;
       if (!base || !u || !p) throw new Error('Preencha servidor, usuário e senha.');
@@ -435,11 +499,13 @@ $('#form').addEventListener('submit', async (e) => {
       sess = { mode: 'm', items };
     }
     btn.textContent = 'Montando catálogo…';
-    await start(sess, $('#keep').checked); fails = 0; $('#pwd').value = ''; $('#mf').value = '';
+    await start(sess, keep); fails = 0; $('#pwd').value = ''; $('#mf').value = '';
+    if (keep) { try { await remember(sess); } catch { notice ||= 'Não consegui salvar a lista neste aparelho.'; } }
+    adding = null; $('#cx').hidden = true;
     if (notice) $('#main').prepend(h('p', { class: 'empty', role: 'status' }, notice));
-    if ($('#keep').checked) await idbSet('session', sess);
   } catch (x) {
     if (fails++ >= 4) { lockUntil = Date.now() + 30000; fails = 0; }
+    if (adding) { ST.sess = adding.s; ST.api = adding.a; }   // adicionar lista que falhou: a lista em uso continua valendo
     $('#app').hidden = true; $('#auth').hidden = false; err.textContent = x.message || 'Algo deu errado. Tente de novo.';
   } finally { btn.disabled = false; btn.textContent = 'Entrar'; }
 });
@@ -452,7 +518,12 @@ $('#form').addEventListener('submit', async (e) => {
   let exited = false; const afterExit = [];
   runSplash(sp, { reduced: false, onExit: () => { exited = true; afterExit.splice(0).forEach((f) => f()); } }).catch(() => { sp.remove(); exited = true; afterExit.splice(0).forEach((f) => f()); });
   const later = (f) => (exited ? f() : afterExit.push(f));
-  const sess = await idbGet('session');
+  let sess = await idbGet('session');
+  try {
+    if (sess && !sess.id) sess = await remember(sess);                                  // lista de antes das Configurações: entra na biblioteca
+    else if (sess?.mode === 'm' && !sess.items) sess = await loadList(sess.id);
+    else if (!sess) { const f = (await getLists())[0]; sess = f ? await loadList(f.id) : null; if (sess) await idbSet('session', activeRef(sess)); }
+  } catch { sess = null; }
   const showLogin = (msg) => {
     if (msg) $('#err').textContent = msg;
     const a = $('#auth'); a.hidden = false;

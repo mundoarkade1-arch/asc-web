@@ -25,6 +25,7 @@ const SEC = {
   'content-security-policy': "default-src 'none'; sandbox",
 };
 /* x-asc-error: erro do próprio proxy (não do servidor IPTV). x-asc-why: motivo curto (timeout, net, stale, body, redirects, blocked). */
+export const PROXY_VERSION = '2';
 const reply = (body, status, extra = {}) => new Response(body, { status, headers: { ...SEC, 'cache-control': 'no-store', 'content-type': 'text/plain; charset=utf-8', ...(status >= 400 ? { 'x-asc-error': '1' } : {}), ...extra } });
 const MEDIA_EXT = /\.(ts|m4s|mp4|m4v|mkv|avi|mov|webm|aac|mp3|m4a|flv|mpe?g|3gp|wmv|ogg|opus)$/i;
 const MEDIA_CT = /^(video|audio)\/|^(application|binary)\/octet-stream$|^application\/(mp4|mpegurl|x-mpegurl|x-matroska)$/;
@@ -252,6 +253,7 @@ export async function onRequest({ request, env }) {
 
   /* O player avisa que fechou o canal: cancela tudo o que ainda estiver aberto dele (sem ir ao provedor). */
   if (q.has('release')) { gate(q.get('release'), null); return reply(null, 204); }
+  if (q.has('ping')) return reply(JSON.stringify({ ok: true, v: PROXY_VERSION, colo: request.cf?.colo || '', country: request.cf?.country || '' }), 200, { 'content-type': 'application/json' });   // Configurações > Testar proxy
 
   let target;
   try { target = new URL(q.get('u')); } catch { return reply('Endereço inválido', 400); }

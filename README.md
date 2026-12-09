@@ -111,3 +111,18 @@ A mensagem final diz **qual servidor recusou** e depois de quantos redirecioname
 - Toque no título do canal (ou aperte **i**) com o player aberto: aparece formato, estoque de vídeo à frente, velocidade, travadas, reconexões e quadros perdidos (`info()` em `player.js`). Mande um print desse painel ao reportar travamento.
 - hls.js e mpegts.js são baixados com a página parada depois do login (`preload()`), e `assets/vendor/` e `assets/fonts/` têm cache no navegador (`_headers`).
 - Teste de navegador com provedor de mentira (zapping, 404, fechar o player) rodou fora do repositório; os testes do repositório são `node --test tests/*.mjs`.
+## Configurações (aba "Config")
+- **Listas salvas:** com "Manter conectado" marcado, cada conta/lista fica numa biblioteca no IndexedDB (`lists`; itens de M3U em `lst:<id>`). Dá para **usar** (trocar sem recarregar a página), **renomear**, **remover** e **adicionar** outra. Quem já tinha sessão salva antes das Configurações é migrado sozinho. "Sair" remove a lista em uso e, se sobrar outra salva, abre ela.
+- **Reprodução:** estoque de segurança (Baixo atraso / Equilibrado / Estável), formato preferido (Automático / .ts / .m3u8) e painel de detalhes sempre ligado.
+- **Desempenho:** Modo leve (sem desfoques e animações; ajuda em TV box).
+- **Diagnóstico:** "Testar proxy" mede o tempo de resposta do Worker e mostra o data center da Cloudflare que atende você (`/proxy?ping=1`).
+- **Dados e sobre:** esquecer formatos lembrados, limpar catálogos salvos, apagar tudo; versão do site (`assets/js/version.js`, **suba o número a cada publicação**), bibliotecas e "Verificar atualização".
+- As preferências ficam em `localStorage` (`asc_cfg`), sem usuário nem senha. Código: `assets/js/settings.js` (preferências e funções puras das listas) e `assets/js/config.js` (tela).
+
+## Fluidez do canal ao vivo
+- **Causa do "câmera lenta/travando":** o `.ts` ao vivo tocava colado no ao vivo, com ~0 s de vídeo guardado. Se a rede entrega um pouco menos que o tempo real, ou oscila, cada soluço vira uma micro-parada.
+- **Estoque de segurança** (`holdTarget`/`holdStep` em `player.js`): no `.ts`, o vídeo espera juntar 3 s (Equilibrado) ou 8 s (Estável) antes de tocar e depois de cada parada. Como o provedor continua mandando em tempo real, esperar N s cria N s de folga. A velocidade fica sempre 1x. Custo: o canal fica N s atrás do ao vivo. "Baixo atraso" volta ao comportamento antigo. No HLS a folga é o `liveSyncDurationCount` do hls.js (3/4/6 trechos).
+- **Sem desfoque sobre o vídeo:** a barra do player não usa mais `backdrop-filter` (refazer o desfoque a cada quadro tira o vídeo da aceleração de hardware), e o site por trás do player é ocultado (`html.playing`).
+- **Medido em simulação** (`tests/harness/`, provedor falso em MPEG-TS 720p com ffmpeg + `functions/proxy.js` real + Chromium; 40 s, provedor entregando a 92% do tempo real): janelas de 2 s tocando abaixo de 0,85x caíram de 161 (de 1018) para 0 e a pior velocidade percebida subiu de 0,34x para 0,98x. O tempo total parado é o mesmo (rede abaixo do tempo real é limite físico), mas vem como uma pausa limpa de rebuffer. Isso valida o mecanismo; **não** mede a rede real do seu provedor. Para isso use o painel de detalhes (Config > Mostrar detalhes) e veja se o estoque à frente fica perto do alvo.
+- Rodar: `tests/harness/run.sh "rótulo" 40 '{"buf":"balanced"}'` (precisa de ffmpeg e playwright; `RATE=0.92 JITTER_EVERY_MS=0` simula rede lenta).
+- Observação: ao fechar um canal `.ts`, o mpegts.js às vezes lança um `pageerror` sem mensagem ("e"). Acontece também na versão anterior (medido em 4 de 6 fechamentos) e não afeta a reprodução.
