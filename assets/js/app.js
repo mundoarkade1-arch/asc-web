@@ -485,7 +485,7 @@ $('#form').addEventListener('submit', async (e) => {
       let base = $('#srv').value.trim(); const u = $('#usr').value.trim(), p = $('#pwd').value;
       if (!base || !u || !p) throw new Error('Preencha servidor, usuário e senha.');
       noScheme = !/^https?:\/\//i.test(base);
-      if (noScheme) base = 'https://' + base;   // sem http:// digitado: tenta https e, se não conectar, http (abaixo)
+      if (noScheme) base = 'http://' + base;   // sem protocolo digitado: tenta http (o normal em painel IPTV, vai pelo proxy) e, se não conectar, https (abaixo)
       base = safe(base, ['https:', 'http:']); if (!base) throw new Error('Endereço do servidor inválido.');
       sess = { mode: 'x', base: base.replace(/\/+$/, ''), u, p };
     } else {
@@ -509,7 +509,7 @@ $('#form').addEventListener('submit', async (e) => {
     btn.textContent = 'Montando catálogo…';
     try { await start(sess, keep); } catch (e) {
       if (!(noScheme && sess.mode === 'x' && /^Não foi possível conectar/.test(e?.message || ''))) throw e;
-      sess = { ...sess, base: sess.base.replace(/^https:/i, 'http:') }; await start(sess, keep);   // a maioria dos painéis IPTV é http
+      sess = { ...sess, base: sess.base.replace(/^http:/i, 'https:') }; await start(sess, keep);   // painel que só atende em https
     }
     fails = 0; $('#pwd').value = ''; $('#mf').value = '';
     if (keep) { try { await remember(sess); } catch { notice ||= 'Não consegui salvar a lista neste aparelho.'; } }
