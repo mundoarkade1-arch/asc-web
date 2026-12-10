@@ -216,13 +216,13 @@ const row = (k) => {
 let heroTimer = 0;
 function hero() {
   clearInterval(heroTimer);
-  const m = spread(withImg(ST.items.movie), 4), s = spread(withImg(ST.items.series), 4), f = [];
-  for (let i = 0; i < 4; i++) { if (m[i]) f.push(m[i]); if (s[i]) f.push(s[i]); }   // só filmes e séries
+  const m = spread(withImg(ST.items.movie), 5), s = spread(withImg(ST.items.series), 5), f = [];
+  for (let i = 0; i < 5; i++) { if (m[i]) f.push(m[i]); if (s[i]) f.push(s[i]); }   // só filmes e séries
   if (!f.length) return '';
   const rail = h('div', { class: 'slides', tabindex: '0', 'aria-label': 'Filmes e séries em destaque' }, ...f.map((c) => {
     const bg = h('div', { class: 'bg' }); bg.style.backgroundImage = `url(${JSON.stringify(imgSrc(c.logo))})`;
     const p = new Image(); p.className = 'pst'; p.alt = ''; p.referrerPolicy = 'no-referrer'; p.src = imgSrc(c.logo);
-    return h('article', { class: 'slide' }, bg, h('div', { class: 'sc' }, h('span', { class: 'kind' }, KIND[c.kind]), h('h2', {}, c.name), c.cat ? h('p', { class: 'cat' }, catParts(c.cat).label) : '',
+    return h('article', { class: 'slide' }, bg, h('div', { class: 'sc' }, h('span', { class: 'kind' }, 'Em alta · ' + (c.kind === 'series' ? 'Série' : 'Filme')), h('h2', {}, c.name), c.cat ? h('p', { class: 'cat' }, catParts(c.cat).label) : '',
       h('button', { class: 'btn', type: 'button', onclick: () => open(c) }, c.kind === 'series' ? 'Ver episódios' : 'Assistir')), p);
   }));
   const n = h('span', {}, `1 de ${f.length}`), calm = matchMedia('(prefers-reduced-motion:reduce)').matches;
@@ -259,12 +259,12 @@ const jump = () => {
 function go(tab, start = '') {
   ST.tab = tab; clearInterval(heroTimer); onFav = null;
   document.querySelectorAll('#nav [data-tab]').forEach((b) => b.setAttribute('aria-current', b.dataset.tab === tab));
-  const m = $('#main');
+  const m = $('#main'); m.className = tab; scrollTo(0, 0);
   if (tab === 'config') { config(m); return; }
   if (tab === 'home') {
-    const rows = [secRow('Jogos do dia'), hero(), favRow(), secRow('Canais abertos'), row('movie'), row('series'), secRow('Esportes')];
-    if (ST.items.live.length && !rows[0] && !rows[3] && !rows[6]) rows.push(row('live'));   // lista sem essas seções: mostra a TV ao vivo inteira
-    return m.replaceChildren(jump(), ...rows);
+    const jg = secRow('Jogos do dia'), ab = secRow('Canais abertos'), es = secRow('Esportes'), rows = [hero(), favRow(), row('movie'), row('series'), jump(), jg, ab, es];
+    if (ST.items.live.length && !jg && !ab && !es) rows.push(row('live'));   // lista sem essas seções: mostra a TV ao vivo inteira
+    return m.replaceChildren(...rows);
   }
   browse(tab, start, m);
 }
@@ -310,7 +310,7 @@ function browse(tab, start, m) {
     sugg.hidden = !hit.length;
   }
   const rail = (x) => h('section', {}, h('div', { class: 'rowh' }, h('h2', {}, x.label, x.prefix ? h('small', { class: 'pfx' }, x.prefix) : ''),
-    h('button', { class: 'link', type: 'button', onclick: () => { pick(x.cat); dockBox.scrollIntoView({ block: 'start' }); } }, `Ver tudo · ${fmt(x.count)}`)), h('div', { class: 'grid ' + tab }, ...(byCat().get(x.cat) || []).slice(0, 24).map(card)));   // um bloco embaixo do outro, sem deslizar para o lado
+    h('button', { class: 'link', type: 'button', onclick: () => { pick(x.cat); dockBox.scrollIntoView({ block: 'start' }); } }, `Ver tudo · ${fmt(x.count)}`)), h('div', { class: 'rail ' + tab }, ...(byCat().get(x.cat) || []).slice(0, 24).map(card)));
   function fill() {
     suggest();
     const sec = secOf();
@@ -496,6 +496,7 @@ let mode = 'x';
 const setMode = (m) => { mode = m; $('#t-x').setAttribute('aria-selected', m === 'x'); $('#t-m').setAttribute('aria-selected', m === 'm'); $('#p-x').hidden = m !== 'x'; $('#p-m').hidden = m !== 'm'; $('#err').textContent = ''; };
 $('#t-x').onclick = () => setMode('x'); $('#t-m').onclick = () => setMode('m');
 document.querySelectorAll('#nav [data-tab]').forEach((b) => b.addEventListener('click', () => { go(b.dataset.tab); $('#main').focus({ preventScroll: true }); }));
+addEventListener('scroll', () => $('#nav').classList.toggle('sc', scrollY > 30), { passive: true });
 $('#out').onclick = async () => { if (ST.sess?.id) return ACT.del(ST.sess.id); await idbSet('session', null); if (ST.sess?.mode === 'x') await idbSet(ckey(ST.sess), null); location.reload(); };   // Sair remove a lista em uso; se sobrar outra salva, abre ela
 $('#cx').onclick = () => { if (adding) { ST.sess = adding.s; ST.api = adding.a; } adding = null; $('#cx').hidden = true; $('#err').textContent = ''; $('#auth').hidden = true; $('#app').hidden = false; go('config'); };
 
