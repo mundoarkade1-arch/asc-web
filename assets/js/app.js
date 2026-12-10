@@ -4,7 +4,7 @@ import * as player from './player.js';
 import { runSplash } from './splash.js';
 import { viaProxy, learnProxy, forgetProxy } from './proxy.js';
 import { liveExt, accountProblem } from './account.js';
-import { catParts, buildCats, isLoop, is24h, group24h } from './cats.js';
+import { catParts, buildCats, isLoop, is24h, group24h, isAdult, featured } from './cats.js';
 import { findInList } from './vodfix.js';
 import { cfg, upsert, rename, remove, sessOf, activeRef } from './settings.js';
 import { buildConfig } from './config.js';
@@ -73,8 +73,8 @@ async function loadXtream({ base, u, p }) {
   const cl = names(CL), cm = names(CM), cs = names(CS);
   return {
     live: arr(L).map((x) => ({ kind: 'live', name: nm(x.name), logo: x.stream_icon, cat: catOf(cl.get(String(x.category_id))), url: `${base}/live/${eu}/${ep}/${x.stream_id}.${ext}` })),
-    movie: arr(M).map((x) => ({ kind: 'movie', name: nm(x.name), logo: x.stream_icon, cat: catOf(cm.get(String(x.category_id))), url: `${base}/movie/${eu}/${ep}/${x.stream_id}.${x.container_extension || 'mp4'}` })),
-    series: arr(S).map((x) => ({ kind: 'series', name: nm(x.name), logo: x.cover, cat: catOf(cs.get(String(x.category_id))), sid: x.series_id })),
+    movie: arr(M).map((x) => ({ kind: 'movie', name: nm(x.name), logo: x.stream_icon, cat: catOf(cm.get(String(x.category_id))), added: +x.added || 0, url: `${base}/movie/${eu}/${ep}/${x.stream_id}.${x.container_extension || 'mp4'}` })),
+    series: arr(S).map((x) => ({ kind: 'series', name: nm(x.name), logo: x.cover, cat: catOf(cs.get(String(x.category_id))), added: +x.last_modified || +x.added || 0, sid: x.series_id })),
   };
 }
 function sortKinds(list) {
@@ -209,29 +209,58 @@ const card = (c) => {
 const withImg = (a) => a.filter((c) => isImg(c.logo));
 const spread = (a, n) => (a.length <= n ? a : Array.from({ length: n }, (_, i) => a[Math.floor((i * a.length) / n)]));
 const row = (k) => {
-  const a = ST.items[k]; if (!a.length) return '';
+  const a = ST.items[k].filter((c) => !isAdult(c.cat, c.name)); if (!a.length) return '';   // o Início nunca mostra conteúdo adulto
   const shown = [...withImg(a).slice(0, 24), ...a.filter((c) => !isImg(c.logo))].slice(0, 24);
   return h('section', {}, h('div', { class: 'rowh' }, h('h2', {}, KIND[k]), h('button', { class: 'link', type: 'button', onclick: () => go(k) }, 'Ver tudo')), h('div', { class: 'rail' }, ...shown.map(card)));
 };
 let heroTimer = 0;
+const HERO_MS = 8000;   // tempo de cada indicação na tela
+const synCache = new Map();
+/* Sinopse (só contas Xtream): o servidor responde com o resumo do filme/série. Lista M3U não tem esse dado. */
+async function synopsis(c) {
+  const k = c.kind + '|' + (c.sid || c.url);
+  if (synCache.has(k)) return synCache.get(k);
+  const id = c.kind === 'series' ? c.sid : /\/movie\/[^/]+\/[^/]+\/(\d+)\./i.exec(c.url || '')?.[1];
+  let out = null;
+  if (ST.api && id) {
+    const r = await ST.api.q(c.kind === 'series' ? `get_series_info&series_id=${id}` : `get_vod_info&vod_id=${id}`, 10000), i = r?.info || {};
+    out = { plot: String(i.plot || i.description || '').slice(0, 1500), meta: [i.genre, String(i.releasedate || i.releaseDate || '').slice(0, 4), +i.rating ? '★ ' + i.rating : '', i.duration].filter(Boolean).join(' · ') };
+  }
+  synCache.set(k, out); return out;
+}
+async function showInfo(c) {
+  const d = $('#sn'), name = nm(c.name);
+  $('#snt').textContent = name; $('#snm').textContent = c.cat ? catParts(c.cat).label : ''; $('#snp').textContent = 'Carregando sinopse…';
+  $('#sng').textContent = c.kind === 'series' ? 'Ver episódios' : 'Assistir'; $('#sng').onclick = () => { d.close(); open(c); };
+  d.showModal();
+  const s = await synopsis(c).catch(() => null);
+  if (!d.open || $('#snt').textContent !== name) return;
+  if (s?.meta) $('#snm').textContent = s.meta;
+  $('#snp').textContent = s?.plot || 'Sinopse não disponível para este título.';
+}
+$('#snx').onclick = () => $('#sn').close();
+/* Banner do Início: os 10 filmes e as 10 séries mais novos (lançamentos primeiro), sem conteúdo adulto, passando sozinhos. */
 function hero() {
   clearInterval(heroTimer);
-  const m = spread(withImg(ST.items.movie), 5), s = spread(withImg(ST.items.series), 5), f = [];
-  for (let i = 0; i < 5; i++) { if (m[i]) f.push(m[i]); if (s[i]) f.push(s[i]); }   // só filmes e séries
+  const has = (c) => isImg(c.logo), m = featured(ST.items.movie, 10, has), s = featured(ST.items.series, 10, has), f = [];
+  for (let i = 0; i < 10; i++) { if (m[i]) f.push(m[i]); if (s[i]) f.push(s[i]); }
   if (!f.length) return '';
-  const rail = h('div', { class: 'slides', tabindex: '0', 'aria-label': 'Filmes e séries em destaque' }, ...f.map((c) => {
+  const rail = h('div', { class: 'slides', tabindex: '0', 'aria-label': 'Lançamentos de filmes e séries' }, ...f.map((c) => {
     const bg = h('div', { class: 'bg' }); bg.style.backgroundImage = `url(${JSON.stringify(imgSrc(c.logo))})`;
     const p = new Image(); p.className = 'pst'; p.alt = ''; p.referrerPolicy = 'no-referrer'; p.src = imgSrc(c.logo);
-    return h('article', { class: 'slide' }, bg, h('div', { class: 'sc' }, h('span', { class: 'kind' }, 'Em alta · ' + (c.kind === 'series' ? 'Série' : 'Filme')), h('h2', {}, c.name), c.cat ? h('p', { class: 'cat' }, catParts(c.cat).label) : '',
-      h('button', { class: 'btn', type: 'button', onclick: () => open(c) }, c.kind === 'series' ? 'Ver episódios' : 'Assistir')), p);
+    return h('article', { class: 'slide', onclick: () => showInfo(c) }, bg, h('div', { class: 'sc' }, h('span', { class: 'kind' }, 'Lançamento · ' + (c.kind === 'series' ? 'Série' : 'Filme')), h('h2', {}, c.name), c.cat ? h('p', { class: 'cat' }, catParts(c.cat).label) : '',
+      h('div', { class: 'acts' },
+        h('button', { class: 'btn', type: 'button', onclick: (e) => { e.stopPropagation(); open(c); } }, c.kind === 'series' ? 'Ver episódios' : 'Assistir'),
+        h('button', { class: 'btn ghost', type: 'button', onclick: (e) => { e.stopPropagation(); showInfo(c); } }, 'Sinopse'))), p);
   }));
   const n = h('span', {}, `1 de ${f.length}`), calm = matchMedia('(prefers-reduced-motion:reduce)').matches;
   const at = () => Math.round(rail.scrollLeft / rail.clientWidth);
   const to = (i) => rail.scrollTo({ left: ((i + f.length) % f.length) * rail.clientWidth, behavior: calm ? 'auto' : 'smooth' });
   rail.addEventListener('scroll', () => { n.textContent = `${at() + 1} de ${f.length}`; });
-  let hold = false; for (const ev of ['pointerenter', 'focusin']) rail.addEventListener(ev, () => { hold = true; }); for (const ev of ['pointerleave', 'focusout']) rail.addEventListener(ev, () => { hold = false; });
-  if (!calm) heroTimer = setInterval(() => { if (!rail.isConnected) clearInterval(heroTimer); else if (!hold && !pl.open) to(at() + 1); }, 6500);
-  return h('section', { class: 'hero' }, rail, h('div', { class: 'hc glass' }, n, h('button', { type: 'button', 'aria-label': 'Anterior', onclick: () => to(at() - 1) }, '‹'), h('button', { type: 'button', 'aria-label': 'Próximo', onclick: () => to(at() + 1) }, '›')));
+  /* Passa sozinho a cada HERO_MS, mesmo com o mouse em cima. Só espera enquanto o player ou a sinopse estão abertos; quem mexe (setas, arrastar) ganha um novo tempo cheio. */
+  const arm = () => { clearInterval(heroTimer); heroTimer = setInterval(() => { if (!rail.isConnected) clearInterval(heroTimer); else if (!pl.open && !$('#sn').open && !document.hidden) to(at() + 1); }, HERO_MS); };
+  arm(); rail.addEventListener('pointerdown', arm);
+  return h('section', { class: 'hero' }, rail, h('div', { class: 'hc glass' }, n, h('button', { type: 'button', 'aria-label': 'Anterior', onclick: () => { to(at() - 1); arm(); } }, '‹'), h('button', { type: 'button', 'aria-label': 'Próximo', onclick: () => { to(at() + 1); arm(); } }, '›')));
 }
 function skeleton() {
   const sk = (live) => h('section', {}, h('div', { class: 'skel sk-title' }), h('div', { class: 'rail' }, ...Array.from({ length: 8 }, () => h('div', { class: 'skel' + (live ? ' live' : '') }))));
@@ -251,7 +280,7 @@ const secRow = (name) => {
 const fmt = (x) => x.toLocaleString('pt-BR');
 /* Início: atalhos de 1 toque para os assuntos da TV ao vivo (Jogos do dia, Canais 24 horas...). */
 const jump = () => {
-  const g = ST.cats.live || []; if (!g.length) return '';
+  const g = (ST.cats.live || []).filter((x) => x.name !== 'Adultos'); if (!g.length) return '';
   return h('section', {}, h('div', { class: 'rowh' }, h('h2', {}, 'TV ao vivo por assunto')),
     h('div', { class: 'quick', role: 'group', 'aria-label': 'Assuntos da TV ao vivo' }, ...g.map((x) => h('button', { class: 'chip', type: 'button', onclick: () => go('live', 'sec:' + x.name) }, x.name, h('i', {}, fmt(x.count))))));
 };

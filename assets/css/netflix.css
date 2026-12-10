@@ -78,3 +78,13 @@ body{background:radial-gradient(1200px 600px at 50% -10%,#1d1a16,var(--bg) 60%) 
 .cw,.skel{width:118px}.cw.live,.skel.live{width:160px}.rowh h2{font-size:1.35rem}
 .dock{top:0}.toolbar input{flex:1 1 100%}.grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:16px 8px}.grid.live{grid-template-columns:repeat(2,minmax(0,1fr))}
 .cfg-sec{padding:16px}}
+
+/* ícones, marca clicável, engrenagem, sinopse */
+.ic{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.tabs button{display:inline-flex;align-items:center;gap:8px}
+.tabs [data-tab=config]{margin-left:auto}.tabs [data-tab=config] .ic{width:22px;height:22px}
+.brand{background:none;border:0;padding:0;cursor:pointer}
+.slide{cursor:pointer}.acts{display:flex;flex-wrap:wrap;gap:12px}
+.sc .btn.ghost{background:#ffffff26;color:#fff;border-color:transparent}.sc .btn.ghost:hover{background:#ffffff40}
+#snp{line-height:1.6;white-space:pre-line;margin:6px 0 16px}#snm{margin:6px 0 0}
+@media(max-width:720px){.tabs button{flex-direction:column;justify-content:center;gap:2px;font-size:.72rem}.tabs [data-tab=config]{margin-left:0}.tabs [data-tab=config] .ic{width:24px;height:24px}}

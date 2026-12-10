@@ -1,7 +1,7 @@
 // Organização das categorias por assunto. TV ao vivo: Jogos do dia, Canais abertos, Canais 24 horas, Documentários, Novelas, Filmes e séries,
 // Esportes... e por último Rádio e Adultos. Filmes/Séries: Lançamentos primeiro, depois Streamings e gêneros, adulto por último.
 const nz = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-const ADULT = /adult|xxx|\+\s?18|18\s?\+|porn|er[óo]tic|sexo/i;
+const ADULT = /adult|xxx|\+\s?18|18\s?\+|porn|er[óo]tic|sexo|hentai|nsfw/i;
 const RADIO = /r[aá]dio|radio/i;
 /* "24 horas", "24h", "24hs", "24/7"... escrito no nome da categoria ou do canal. */
 const H24_SRC = '(^|[^a-z0-9])(24 ?(h|hs|hr|hrs|horas?)|24[\\/x -]?7)(?![a-z0-9])';
@@ -101,4 +101,11 @@ export function buildCats(items, kind = 'live') {
 const LOOP = /(^|[^a-z0-9])(24 ?(h|hs|hr|hrs|horas?)|24[\/x -]?7|loop|maratona)($|[^a-z0-9])/;
 const ADULT_NAME = /(^|[^a-z0-9])(xxx|playboy|sextreme|penthouse|brazzers|hustler|porn[oa]?|hentai|sexy ?hot|\+ ?18|18 ?\+)($|[^a-z0-9])/;
 export const isAdult = (cat, name = '') => ADULT.test(String(cat || '')) || ADULT_NAME.test(nz(name));
+/** Destaques do Início: os n itens mais novos com capa, sem conteúdo adulto. Categorias de lançamentos/novidades vêm primeiro;
+ *  dentro de cada grupo, o mais recente primeiro (campo `added`, quando o servidor informa; senão vale a ordem da lista). */
+export function featured(list, n, hasImg) {
+  const rank = (c) => (VOD[0][1].test(nz(c.cat)) ? 0 : 1);
+  return list.map((c, i) => [c, i]).filter(([c]) => hasImg(c) && !isAdult(c.cat, c.name))
+    .sort((a, b) => rank(a[0]) - rank(b[0]) || (b[0].added || 0) - (a[0].added || 0) || a[1] - b[1]).slice(0, n).map((x) => x[0]);
+}
 export const isLoop = (name, cat) => isAdult(cat, name) || LOOP.test(nz(`${cat || ''} ${name || ''}`));

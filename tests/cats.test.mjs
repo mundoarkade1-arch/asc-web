@@ -66,3 +66,13 @@ test('canal movido por nome entra na subcategoria 24 h de mesmo nome, sem criar 
   const z = buildCats(l, 'live').find((x) => x.name === 'Canais 24 horas');
   assert.deepEqual(z.cats.map((x) => [x.label, x.count]), [['FILMES', 2], ['Animais', 1]]);
 });
+
+test('featured: lançamentos primeiro, mais novo primeiro, sem adulto e sem capa faltando', async () => {
+  const { featured } = await import('../assets/js/cats.js');
+  const img = (c) => !!c.logo, mk = (name, cat, added, logo = 'x') => ({ name, cat, added, logo });
+  const l = [mk('Velho', 'Drama', 100), mk('Novo', 'Drama', 900), mk('Lanç A', 'FILMES | Lançamentos', 300), mk('Lanç B', 'Lançamentos', 500), mk('Adulto', 'Lançamentos Adultos +18', 999), mk('Xxx', 'Lançamentos', 950, ''), mk('Sem capa', 'Lançamentos', 990, '')];
+  assert.deepEqual(featured(l, 10, img).map((c) => c.name), ['Lanç B', 'Lanç A', 'Novo', 'Velho']);
+  assert.deepEqual(featured(l, 2, img).map((c) => c.name), ['Lanç B', 'Lanç A']);
+  const sem = [mk('A', 'Drama', 0), mk('B', 'Drama', 0)]; assert.deepEqual(featured(sem, 5, img).map((c) => c.name), ['A', 'B']);   // sem data: ordem da lista
+  assert.equal(featured([mk('Hentai X', 'Animes', 5)], 5, img).length, 0);
+});
