@@ -140,3 +140,10 @@ A mensagem final diz **qual servidor recusou** e depois de quantos redirecioname
 - **Correção** (`assets/js/proxy.js`, `learnProxy`): quando o acesso direto falha por rede/CORS, o servidor é lembrado em `localStorage` (`asc_px`, só `host:porta`, nunca usuário/senha) e a tentativa é refeita na hora pelo proxy do site; nas próximas vezes já vai pelo proxy. Imagens continuam diretas. "Config > Esquecer formatos lembrados" também esquece esses servidores.
 - **Login sem protocolo:** se o endereço for digitado sem `http://`/`https://`, o site tenta `http://` primeiro (a maioria dos painéis IPTV é http; vai pelo proxy) e, se não conectar, `https://`.
 - Se mesmo assim falhar, a mensagem agora diz "não aceitou o acesso direto (CORS) nem pelo proxy, ou está offline": aí o provedor bloqueia os servidores do Cloudflare ou está fora do ar.
+
+## Diagnóstico de conexão e logs (versão 2026.12.09.3)
+- **Configurações > Diagnóstico > "Diagnóstico de canais e filmes":** testa a conta, um canal (.m3u8 e .ts) e um filme pelo proxy e mostra, sem usuário nem senha, o status que o provedor devolveu ao Cloudflare, o tempo, o servidor final e o **rastro** dos redirecionamentos (`servidor:status>servidor:status`). Feche o player antes de rodar.
+- **Cabeçalho `x-asc-trace`** (proxy): o mesmo rastro em toda resposta de vídeo. Mensagens de erro do player passam a trazer `[rastro: ...]`.
+- **Filme/série com 404:** o proxy repete o pedido como VLC, sem `Range` e em conexão crua (como já fazia no 403), e o site procura o endereço do item na lista do servidor (`get.php`, igual ao DESK) também quando o erro é 404, não só 403.
+- **Workers Logs** (`wrangler.jsonc`, `observability`): ligados **sem** o registro de invocação, porque a URL do pedido ao proxy carrega usuário e senha do IPTV. O proxy escreve só uma linha JSON `{"px":1,...}` por falha ou abertura de canal/filme (tipo, status, servidor:status de cada salto, tempo, data center), sem caminho, usuário ou senha. Para consultar: painel do Cloudflare > Workers > asc-web > Logs.
+- Testes: `node --test tests/*.mjs` (inclui `tests/trace.test.mjs`).

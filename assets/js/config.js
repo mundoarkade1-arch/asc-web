@@ -88,7 +88,13 @@ export function buildConfig({ lists, activeId, msg, act }) {
     catch (e) { out.textContent = 'Não consegui falar com o proxy: ' + (e.message || 'erro de rede'); }
     pb.disabled = false;
   });
-  root.append(sec('Diagnóstico', out, h('div', { class: 'cfg-acts' }, pb)));
+  const rep = h('p', { class: 'cfg-hint cfg-diag', role: 'status' }, 'Testa a conta, um canal e um filme pelo proxy e mostra o que o provedor respondeu. Feche o player antes (o teste usa uma tela do provedor por alguns segundos).');
+  const db = btn('Diagnóstico de canais e filmes', async () => {
+    db.disabled = true;
+    try { await act.diag((t) => { rep.textContent = t; }); } catch (e) { rep.textContent = 'O diagnóstico falhou: ' + (e.message || 'erro'); }
+    db.disabled = false;
+  });
+  root.append(sec('Diagnóstico', out, h('div', { class: 'cfg-acts' }, pb), rep, h('div', { class: 'cfg-acts' }, db)));
 
   /* ----- dados ----- */
   root.append(sec('Dados neste aparelho', h('div', { class: 'cfg-acts' },

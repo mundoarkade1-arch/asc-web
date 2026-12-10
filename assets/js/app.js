@@ -134,6 +134,25 @@ const ACT = {
     if (rest.length) return useList(rest[0].id);
     await idbSet('session', null); location.reload();
   },
+  /* Diagnóstico de conexão: testa conta, um canal (.m3u8 e .ts) e um filme pelo proxy e mostra o que o provedor respondeu (sem usuário nem senha). */
+  async diag(say) {
+    const L = [], line = (t) => { L.push(t); say(L.join('\n')); };
+    const show = (r) => `HTTP ${r.st} · ${r.ms} ms · servidor ${r.host || '—'}${r.trace ? ` · rastro ${r.trace}` : ''}${r.via ? ` · identificação ${r.via}` : ''}${r.ours ? ' · (resposta do próprio proxy)' : ''}`;
+    const run = async (label, url) => {
+      if (!url) return line(`${label}: não há item na lista para testar.`);
+      try { line(`${label}: ${show(await probe(url, null))}`); } catch (e) { line(`${label}: ${e?.name === 'AbortError' ? 'sem resposta em 12 s' : 'falhou (rede ou CORS)'}`); }
+    };
+    say('Testando…');
+    if (ST.api) {
+      try { const u = (await ST.api.q('', 6000)).user_info || {}; line(`Conta: ${u.status || '?'} · telas ${u.active_cons ?? '?'} de ${u.max_connections ?? '?'} · formatos ${(Array.isArray(u.allowed_output_formats) ? u.allowed_output_formats : []).join(', ') || '?'}`); }
+      catch { line('Conta: a API do provedor não respondeu pelo proxy.'); }
+    }
+    const live = ST.items.live.find((x) => x.url), mov = ST.items.movie.find((x) => x.url);
+    await run('Canal ao vivo', live?.url);
+    if (live && /\.m3u8(\?|$)/i.test(live.url)) await run('Mesmo canal em .ts', live.url.replace(/\.m3u8(\?.*)?$/i, '.ts$1'));
+    await run('Filme', mov?.url);
+    line('Pronto. Se algo falhou, mande um print desta tela.');
+  },
   clearFormats() { try { localStorage.removeItem('asc_fu'); localStorage.removeItem('asc_vd'); } catch { /* sem armazenamento */ } forgetProxy(); cfgMsg = 'Formatos e servidores lembrados foram esquecidos: o site testa de novo em cada canal.'; go('config'); },
   async clearCatalog() { for (const e of await getLists()) if (e.mode === 'x') await idbSet(ckey(e), null); cfgMsg = 'Catálogos salvos apagados. Eles voltam a ser baixados da próxima vez.'; go('config'); },
   async wipe() {
@@ -322,9 +341,10 @@ async function probe(url, outer) {   // outer: cancela junto quando o usuário t
   const ac = new AbortController(), timer = setTimeout(() => ac.abort(), 12000);
   if (outer) { if (outer.aborted) ac.abort(); else outer.addEventListener('abort', () => ac.abort(), { once: true }); }
   try {
+    const t0 = performance.now();
     const r = await fetch(viaProxy(url, { v: /\/(movie|series)\//i.test(url) }), { headers: { Range: 'bytes=0-1' }, credentials: 'omit', referrerPolicy: 'no-referrer', signal: ac.signal });
     const st = r.status, out = {
-      st, host: r.headers.get('x-asc-final') || '', hops: r.headers.get('x-asc-hops') || '', ours: r.headers.get('x-asc-error') === '1', ct: (r.headers.get('content-type') || '').split(';')[0],
+      st, ms: Math.round(performance.now() - t0), trace: r.headers.get('x-asc-trace') || '', via: r.headers.get('x-asc-ua') || '', host: r.headers.get('x-asc-final') || '', hops: r.headers.get('x-asc-hops') || '', ours: r.headers.get('x-asc-error') === '1', ct: (r.headers.get('content-type') || '').split(';')[0],
       sandbox: (r.headers.get('content-security-policy') || '').includes('sandbox'), txt: st >= 400 ? (await r.text()).slice(0, 80) : '',
     };
     try { await r.body?.cancel(); } catch { /* ok */ }
@@ -338,13 +358,17 @@ async function accountWhy() {
 }
 /* Devolve { m: mensagem, retry: vale tentar de novo sozinho? } */
 const LEARNED = 'Este servidor não deixa o navegador falar direto (CORS). Passando a usar o proxy do site…';
+let lastTrace = '';   // rastro dos saltos do último teste (servidor:status), só para o técnico/mensagem
 async function diagnose(url, title, err, outer, kind) {
-  const d = await diagnose0(url, title, err, outer);
-  if (d === LEARNED) return { m: d, now: true, nf: false, denied: false, retry: 0 };
+  lastTrace = '';
+  const d0 = await diagnose0(url, title, err, outer);
+  if (d0 === LEARNED) return { m: d0, now: true, nf: false, vnf: false, denied: false, retry: 0 };
+  const d = lastTrace ? `${d0} [rastro: ${lastTrace}]` : d0;
   const denied = /HTTP (401|403|461)\b/.test(d), slot = d.startsWith('Limite de telas');
   /* recusa (403) com a conta em dia costuma ser o provedor ainda segurando a tela do canal anterior: vale uma nova tentativa */
   const nf = kind === 'live' && /\(HTTP 404\)/.test(d);   // canal ao vivo 404: costuma ser canal ainda ligando no provedor; vale mais uma tentativa
-  return { m: d, nf, denied: denied && !/venceu|desativada|bloqueada|vencida/.test(d), retry: slot ? 2 : (denied && !/venceu|desativada|bloqueada|vencida/.test(d)) || nf ? 1 : 0 };
+  const vnf = kind !== 'live' && /\(HTTP 404\)/.test(d);   // filme/série 404: o endereço montado pela API pode não ser o que o servidor entrega; procura na lista dele
+  return { m: d, nf, vnf, denied: denied && !/venceu|desativada|bloqueada|vencida/.test(d), retry: slot ? 2 : (denied && !/venceu|desativada|bloqueada|vencida/.test(d)) || nf ? 1 : 0 };
 }
 async function diagnose0(url, title, err, outer) {
   const codec = err?.code === 4 || err?.name === 'NotSupportedError';   // atenção: o navegador também usa o código 4 quando o servidor responde erro HTTP
@@ -353,6 +377,7 @@ async function diagnose0(url, title, err, outer) {
     let r = await probe(url, outer);
     if (r.st >= 400 && alt !== url) { const r2 = await probe(alt, outer).catch(() => null); if (r2 && r2.st < 400) r = r2; }   // canal ao vivo: o .ts pode estar liberado quando o .m3u8 não
     const { st, ours, ct, sandbox, txt, host, hops } = r;
+    lastTrace = r.trace || '';
     const vod = /\/(movie|series)\//i.test(url);
     if (viaP && !ours && !sandbox) return 'Este endereço é http:// e o site não tem o proxy (Cloudflare Worker). Sem ele o navegador bloqueia o canal. Hospedagens como o GitHub Pages não têm proxy.';
     if (ours && st === 403) return `O proxy recusou a chamada (${txt}). Atualize a página (Ctrl+F5) ou tente outro navegador.`;
@@ -363,6 +388,7 @@ async function diagnose0(url, title, err, outer) {
           : viaP ? `O provedor recusou o acesso (HTTP ${st}) quando o site pediu pelo proxy${host ? ' (servidor ' + host + ')' : ''}. A conta parece em dia e sem excesso de telas, então o provedor deve bloquear os servidores do Cloudflare. Se ele tiver endereço https://, entre com esse endereço. Ou use o app ASC no TX9 ou no celular.`
           : `O provedor recusou o acesso (HTTP ${st}). A conta parece em dia. Pergunte ao provedor se este canal e este formato estão liberados.`);
     }
+    if (st === 404 && vod) return `O servidor de filmes e séries${host ? ' (' + host + ')' : ''} não achou este arquivo no endereço montado pela API (HTTP 404).`;
     if (st === 404) return 'O provedor respondeu que não encontrou este canal (HTTP 404). Canais 24 horas e adultos às vezes demoram para ligar no provedor; se continuar, a lista pode estar desatualizada.';
     if (st >= 400) return `O provedor respondeu HTTP ${st}${txt ? ' — ' + txt : ''}.`;
     if (codec) return CODEC;
@@ -406,10 +432,10 @@ async function play(title, url, kind, tries = 0, fromList = false) {
   const fail = (e) => (id !== playId || !pl.open ? Promise.resolve() : diagnose(url, title, e, pac.signal, kind)).then(async (dg) => {
     if (!dg) return;
     if (dg.now && tries === 0) { say(dg.m); return play(title, url, kind, 1, true); }   // o endereço agora sai pelo proxy (viaProxy já sabe)
-    const { m, denied } = dg, retry = slow && dg.nf ? 0 : dg.retry;   // canal lento: o proxy e o player já esperaram bastante
+    const { m, denied, vnf } = dg, retry = slow && dg.nf ? 0 : dg.retry;   // canal lento: o proxy e o player já esperaram bastante
     if (id !== playId || !pl.open) return;
-    if (denied && kind !== 'live' && !fromList && ST.api) {   // como o DESK: o endereço certo do filme/episódio é o que o servidor lista no get.php
-      say('O servidor recusou o endereço montado pela API. Procurando o endereço na lista dele (até 25 s)…');
+    if ((denied || vnf) && kind !== 'live' && !fromList && ST.api) {   // como o DESK: o endereço certo do filme/episódio é o que o servidor lista no get.php
+      say(vnf ? 'O servidor não achou o arquivo pelo endereço montado pela API. Procurando o endereço na lista dele (até 25 s)…' : 'O servidor recusou o endereço montado pela API. Procurando o endereço na lista dele (até 25 s)…');
       const u2 = await findInList(ST.api, url);
       if (id !== playId || !pl.open) return;
       if (u2 && u2 !== url) return play(title, u2, kind, 0, true);

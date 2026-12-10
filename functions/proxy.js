@@ -31,6 +31,7 @@ const MEDIA_EXT = /\.(ts|m4s|mp4|m4v|mkv|avi|mov|webm|aac|mp3|m4a|flv|mpe?g|3gp|
 const MEDIA_CT = /^(video|audio)\/|^(application|binary)\/octet-stream$|^application\/(mp4|mpegurl|x-mpegurl|x-matroska)$/;
 const VLC_UA = 'VLC/3.0.21 LibVLC/3.0.21';
 const RETRY_UA = new Set([401, 403, 461]);
+const refusedFor = (st, o) => RETRY_UA.has(st) || (!!o.vod && st === 404);   // filme/série: alguns painéis respondem 404 (em vez de 403) a quem não parece player ou vem de proxy
 const START_RETRY = new Set([404, 502, 503, 504]);   // canal 24 h / adulto ainda ligando no provedor (ou conexão anterior ainda sendo solta)
 const wrap = (u) => '/proxy?u=' + encodeURIComponent(u);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -177,6 +178,7 @@ async function rawOpen(url, headers, o) {
  *  uma segunda tentativa como VLC; se também falhar, vale a resposta original. Devolve { res, url } ou { err, why }. */
 async function open(first, headers, o, env) {
   let url = first, via = '';
+  const trace = [];   // servidor:status de cada salto (sem caminho, usuário ou senha)
   for (let hop = 0; hop <= MAX_HOPS; hop++) {
     if (!/^https?:$/.test(url.protocol) || url.username || url.password) return { err: 400, why: 'url' };
     if (blockedHost(url.hostname) && !env?.ASC_ALLOW_PRIVATE) return { err: 403, why: 'blocked' };
@@ -191,7 +193,7 @@ async function open(first, headers, o, env) {
         if (o.signal?.aborted) throw Object.assign(new Error('aborted'), { kind: 'aborted' });
         res = await attempt(url, headers, o);
       }
-      if (RETRY_UA.has(res.status) && !/vlc/i.test(headers.get('user-agent') || '')) {
+      if (refusedFor(res.status, o) && !/vlc/i.test(headers.get('user-agent') || '')) {
         const h2 = new Headers(headers); h2.set('user-agent', VLC_UA);
         try {
           const r2 = await attempt(url, h2, o);
@@ -199,7 +201,7 @@ async function open(first, headers, o, env) {
         } catch (e) { if (e.kind === 'aborted') { drop(res); throw e; } /* fica com a resposta original */ }
       }
       /* Filme: alguns servidores recusam o Range de abertura (bytes=0-) mas entregam o arquivo sem ele. */
-      if (RETRY_UA.has(res.status) && o.vod && headers.has('range')) {
+      if (refusedFor(res.status, o) && o.vod && headers.has('range')) {
         const h3 = new Headers(headers); h3.delete('range');
         try {
           const r3 = await attempt(url, h3, o);
@@ -207,28 +209,36 @@ async function open(first, headers, o, env) {
         } catch (e) { if (e.kind === 'aborted') { drop(res); throw e; } }
       }
       /* Filme: por último, o pedido cru (sem os cabeçalhos do Cloudflare). */
-      if (RETRY_UA.has(res.status) && o.vod && url.protocol === 'http:') {
+      if (refusedFor(res.status, o) && o.vod && url.protocol === 'http:') {
         try {
           const r4 = await rawOpen(url, headers, o);
           if (r4.status < 400) { drop(res); res = r4; via = 'raw'; } else drop(r4);
         } catch (e) { if (e.kind === 'aborted') { drop(res); throw e; } }
       }
     } catch (e) {
-      return e.kind === 'timeout' ? { err: 504, why: 'timeout' } : e.kind === 'aborted' ? { err: 499, why: 'aborted' } : { err: 502, why: 'net' };
+      return e.kind === 'timeout' ? { err: 504, why: 'timeout', trace } : e.kind === 'aborted' ? { err: 499, why: 'aborted', trace } : { err: 502, why: 'net', trace };
     }
+    trace.push(`${url.host}:${res.status}${via && !trace.length ? '/' + via : ''}`);
     const loc = res.headers.get('location');
     if (res.status >= 300 && res.status < 400 && res.status !== 304 && loc) {
       drop(res);
       try { url = new URL(loc, url); } catch { return { err: 502, why: 'redirect' }; }
       continue;
     }
-    return { res, url, hops: hop, via };
+    return { res, url, hops: hop, via, trace };
   }
-  return { err: 502, why: 'redirects' };
+  return { err: 502, why: 'redirects', trace };
 }
 /* Diagnóstico para o site (sem usuário/senha: só o servidor, quantos redirecionamentos e se foi preciso trocar de identificação). */
-const diag = (r) => ({ 'x-asc-final': r.url.host, 'x-asc-hops': String(r.hops), ...(r.via ? { 'x-asc-ua': r.via } : {}) });
-const failReply = (r) => reply(r.err === 403 ? 'Endereço não permitido' : r.err === 400 ? 'Endereço inválido' : r.err === 504 ? 'O servidor do canal não respondeu a tempo' : r.err === 499 ? 'Cancelado' : 'Servidor de origem indisponível', r.err, { 'x-asc-why': r.why });
+const diag = (r) => ({ 'x-asc-final': r.url.host, 'x-asc-hops': String(r.hops), ...(r.via ? { 'x-asc-ua': r.via } : {}), ...(r.trace?.length ? { 'x-asc-trace': r.trace.join('>').slice(0, 300) } : {}) });
+const failReply = (r) => reply(r.err === 403 ? 'Endereço não permitido' : r.err === 400 ? 'Endereço inválido' : r.err === 504 ? 'O servidor do canal não respondeu a tempo' : r.err === 499 ? 'Cancelado' : 'Servidor de origem indisponível', r.err, { 'x-asc-why': r.why, ...(r.trace?.length ? { 'x-asc-trace': r.trace.join('>').slice(0, 300) } : {}) });
+/* Registro (Workers Logs): só falhas e a abertura de canal/filme, sem usuário, senha nem caminho. Serve para ver, depois, o que o provedor respondeu ao Cloudflare. */
+function note(request, o, q, r, t0) {
+  if (!(r.err || r.res.status >= 400 || o.vod || o.first)) return;
+  try {
+    console.log(JSON.stringify({ px: 1, kind: o.vod ? 'vod' : o.first ? 'live' : 'seg', st: r.err || r.res.status, why: r.why || '', via: r.via || '', hops: r.hops ?? null, trace: (r.trace || []).join('>').slice(0, 300), ms: Date.now() - t0, colo: request.cf?.colo || '', range: request.headers.has('range') }));
+  } catch { /* log nunca derruba o pedido */ }
+}
 
 /** Lê o corpo inteiro até `ms`. Devolve os bytes, ou null se a conexão caiu antes de completar (tamanho diferente do prometido). */
 async function readFull(res, len, ms) {
@@ -272,7 +282,9 @@ export async function onRequest({ request, env }) {
   const dest = request.headers.get('sec-fetch-dest');
   const o = { method: request.method, signal: g.signal, ms, slow, vod, timed, first: q.get('f') === '1', image: dest === 'image' };
 
+  const t0 = Date.now();
   let opened = await open(target, headers, o, env);
+  note(request, o, q, opened, t0);
   if (opened.err) return failReply(opened);
   let up = opened.res, finalUrl = opened.url;
 

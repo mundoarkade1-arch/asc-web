@@ -38,3 +38,5 @@ html.lite .slide .bg{filter:brightness(.45)}
 /* Desentrelaçador: o canvas cobre o vídeo, menos a faixa de baixo onde ficam os controles nativos. */
 #dei{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none;clip-path:inset(0 0 64px 0)}
 #dei[hidden]{display:none}
+
+.cfg-diag{white-space:pre-wrap;overflow-wrap:anywhere}
