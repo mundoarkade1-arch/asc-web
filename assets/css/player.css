@@ -5,9 +5,11 @@
 .ptop,.pbot{transition:opacity .25s}
 #pl.idle{cursor:none}#pl.idle .ptop,#pl.idle .pbot{opacity:0;pointer-events:none}
 .ptop{position:absolute;top:0;left:0;right:0;z-index:2;display:flex;align-items:center;gap:8px;padding:calc(10px + env(safe-area-inset-top,0px)) 16px 40px;background:linear-gradient(#000c,#0000)}
-.pttl{flex:1;min-width:0;display:grid}
-.pttl strong{font:800 1.5rem/1.1 var(--fd);letter-spacing:.02em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer}
-.pttl span{color:#d6cfc3;font-size:.9rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.pttl span:empty{display:none}
+.pttl{flex:0 1 auto;min-width:0;display:flex;align-items:center;gap:8px;padding:0;border:0;background:none;color:inherit;text-align:left;cursor:default}.pttl[data-menu]{cursor:pointer}
+.tt{min-width:0;display:grid}
+.pttl strong{font:800 1.5rem/1.1 var(--fd);letter-spacing:.02em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#pls{color:#d6cfc3;font-size:.9rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#pls:empty{display:none}
+.pttl .ic{flex:none;width:26px;height:26px;padding:3px;border-radius:50%;background:#ffffff26;transition:transform .2s}.pttl:not([data-menu]) .ic{display:none}#pl[data-g] .pttl .ic{transform:rotate(180deg)}
 .pb{display:inline-grid;place-items:center;flex:none;width:44px;height:44px;padding:0;border:0;border-radius:50%;background:none;color:#fff;cursor:pointer;transition:background .2s}
 .pb:hover{background:#ffffff26}.pb.big{width:52px;height:52px;background:#ffffff1f}
 .pbot{position:absolute;left:0;right:0;bottom:0;z-index:2;display:grid;gap:4px;padding:48px 16px calc(10px + env(safe-area-inset-bottom,0px));background:linear-gradient(#0000,#000d)}
@@ -18,10 +20,8 @@
 #psk{flex:1;min-width:80px;margin:0 8px}#ptm{font-size:.85rem;color:#d6cfc3;white-space:nowrap;font-variant-numeric:tabular-nums;margin-right:6px}.pvl{width:90px}
 @media(max-width:600px),(pointer:coarse){.pvl{display:none}}
 @media(max-width:600px){.ptop{padding-bottom:30px}.pttl strong{font-size:1.2rem}.prow{gap:2px}.pb{width:40px;height:40px}.lv{margin-left:4px}}
-/* botão no topo (categoria, ou temporada e episódio) e grade de vidro que abre embaixo dele, uma coluna ao lado da outra */
-.pill{flex:none;display:inline-flex;align-items:center;gap:6px;max-width:48%;min-height:40px;padding:0 8px 0 16px;border:1px solid #ffffff3d;border-radius:999px;background:#ffffff1f;color:#fff;font-weight:600;cursor:pointer}
-.pill span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.pill .ic{width:20px;height:20px;flex:none;transition:transform .2s}#pl[data-g] .pill .ic{transform:rotate(180deg)}
-.pg{position:absolute;left:16px;top:calc(64px + env(safe-area-inset-top,0px));z-index:3;display:flex;gap:10px;align-items:flex-start;max-width:calc(100% - 32px);overflow-x:auto;color:#fff;text-shadow:0 1px 3px #0008;
+/* o nome do canal (ou da série) em cima é o botão; a grade de vidro que abre embaixo dele, uma coluna ao lado da outra */
+.pg{position:absolute;left:16px;top:calc(72px + env(safe-area-inset-top,0px));z-index:3;display:flex;gap:10px;align-items:flex-start;max-width:calc(100% - 32px);overflow-x:auto;color:#fff;text-shadow:0 1px 3px #0008;
   opacity:0;visibility:hidden;transform:translateY(-8px);transition:opacity .2s,transform .2s,visibility 0s .2s}
 #pl[data-g] .pg{opacity:1;visibility:visible;transform:none;transition:opacity .2s,transform .2s}
 .pc{position:relative;flex:none;width:min(300px,78vw);max-height:min(520px,calc(100dvh - 210px));overflow:auto;overscroll-behavior:contain;display:grid;gap:4px;align-content:start;padding:8px;border-radius:18px;

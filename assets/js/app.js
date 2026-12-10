@@ -491,7 +491,6 @@ const dbgDraw = () => {
   dbg.textContent = i ? `Formato: ${i.m}\nImagem: ${i.vw}x${i.vh}${i.fps ? ` · ${i.fps.toFixed(0)} fps` : ''}${i.codec ? ` · ${i.codec}` : ''}\nPente (entrelaçado): ${i.comb == null ? 'medindo…' : i.comb.toFixed(1) + '% das linhas'}${i.interlaced ? ' → entrelaçado' : ''}${dei.active ? ' · desentrelaçador ligado' : dei.failed ? ' · desentrelaçador desligado (o aparelho não acompanhou)' : ''}\nEstoque à frente: ${i.ahead.toFixed(1)} s${i.target ? ` (alvo ${i.target} s${i.hold ? ', juntando…' : ''})` : ''}\nDownload: ${i.mbps == null ? '—' : i.mbps.toFixed(1) + ' Mbit/s'}\nVelocidade: ${i.rate.toFixed(2)}x\nTravadas: ${i.stalls}\nReconexões: ${i.recon}\nQuadros perdidos: ${i.dropped} de ${i.total}` : 'Sem reprodução.';
 };
 const dbgToggle = () => { dbg.hidden = !dbg.hidden; clearInterval(dbgT); if (!dbg.hidden) { dbgDraw(); dbgT = setInterval(() => { if (dbg.hidden || !pl.open) clearInterval(dbgT); else dbgDraw(); }, 1000); } };
-$('#plt').onclick = dbgToggle; $('#plt').title = 'Toque para ver os detalhes da reprodução (ou aperte i)';
 pl.addEventListener('keydown', (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   const k = e.key, onUi = e.target.closest?.('button,input,summary');
@@ -513,7 +512,7 @@ const seasons = (list) => { const m = new Map(); for (const e of list) (m.get(e.
 function showEps(c, list) {
   $('#epl').replaceChildren(...(list.length ? [...seasons(list)].flatMap(([s, eps]) => [h('h3', {}, `Temporada ${s}`), h('div', { class: 'eps' }, ...eps.map((e) => epBtn(c, list, e)))]) : [h('p', {}, 'Nenhum episódio disponível.')]));
 }
-function playEp(c, list, e) { SER = { c, list, cur: e }; NOW = c; showGuide(c); navBtns(); play(`${c.name} · T${e.s} E${e.e}`, e.url, 'series'); }
+function playEp(c, list, e) { SER = { c, list, cur: e }; NOW = c; showGuide(c); navBtns(); play(c.name, e.url, 'series'); $('#pls').textContent = `Temporada ${e.s} · Episódio ${e.e}${e.title && e.title !== c.name ? ' — ' + e.title : ''}`; }
 /* Anterior/Próximo: os itens da mesma categoria, na ordem da lista (TV ao vivo e filmes); em série, o episódio anterior/seguinte. */
 const peers = (c) => {
   if (!catIdx) { catIdx = {}; for (const k of ['live', 'movie']) { const m = new Map(); for (const x of ST.items[k]) (m.get(x.cat) || m.set(x.cat, []).get(x.cat)).push(x); catIdx[k] = m; } }
@@ -525,7 +524,7 @@ const stepTo = (d) => {
 };
 $('#plp').onclick = () => stepTo(-1); $('#pln').onclick = () => stepTo(1);
 /* Anterior/Próximo e a aba do menu lateral só aparecem quando servem (canal ao vivo e série têm menu; filme não). */
-const navBtns = () => { const n = SER ? SER.list.length : NOW ? peers(NOW).length : 0; $('#plp').hidden = $('#pln').hidden = n < 2; edge.hidden = !(NOW && (NOW.kind === 'live' || SER)); $('#plml').textContent = SER ? `T${SER.cur.s} · E${SER.cur.e}` : NOW ? catParts(NOW.cat).label : ''; };
+const navBtns = () => { const n = SER ? SER.list.length : NOW ? peers(NOW).length : 0; $('#plp').hidden = $('#pln').hidden = n < 2; edge.toggleAttribute('data-menu', !!(NOW && (NOW.kind === 'live' || SER))); };
 
 /* TV ao vivo: o que passa agora e o que vem depois (só contas Xtream; lista M3U não traz guia). Atualiza a cada minuto. */
 let gT = 0;
@@ -562,22 +561,20 @@ const chRows = (list) => {   // 150 por vez: uma categoria pode ter milhares
   if (list.length > 150) { const m = h('button', { class: 'btn ghost more', type: 'button', onclick: () => m.replaceWith(...chRows(list.slice(150))) }, `Mostrar mais (${fmt(list.length - 150)})`); out.push(m); }
   return out;
 };
-const liveRows = (groups) => groups.map((g) => branch(g.name, fmt(g.count),
-  () => (g.cats.length > 1 ? g.cats.map((x) => branch(x.label, fmt(x.count), () => chRows(peers({ kind: 'live', cat: x.cat })))) : chRows(peers({ kind: 'live', cat: g.cats[0].cat })))));
+/* TV ao vivo: as categorias do servidor, na ordem dele, direto na 1ª coluna. */
+const liveRows = (by) => [...by].map(([k, n]) => branch(k, fmt(n), () => chRows(peers({ kind: 'live', cat: k }))));
 const seasonRows = () => [...seasons(SER.list)].map(([s, es]) => branch(`Temporada ${s}`, `${es.length} ep.`, () => es.map((e) => epBtn(SER.c, SER.list, e)), 'eps'));
 function openDrawer() {
   io?.disconnect(); io = new IntersectionObserver((es) => es.forEach((x) => { if (x.isIntersecting) { io.unobserve(x.target); fills.get(x.target)?.(); } }));
-  const groups = ST.cats.live || [];
-  show(0, SER ? seasonRows() : liveRows(groups));
+  const by = new Map(); for (const c of ST.items.live) by.set(c.cat, (by.get(c.cat) || 0) + 1);
+  show(0, SER ? seasonRows() : liveRows(by));
   pl.setAttribute('data-g', ''); pg.inert = false; edge.setAttribute('aria-expanded', 'true');
-  /* já abre no que está tocando: clica sozinho no assunto e na categoria (ou na temporada) atuais */
-  const first = pg.firstChild.children;
-  if (SER) first[[...seasons(SER.list).keys()].indexOf(SER.cur.s)]?.click();
-  else { const gi = groups.findIndex((g) => g.cats.some((x) => x.cat === NOW.cat)); first[gi]?.click(); if (groups[gi]?.cats.length > 1) pg.children[1]?.children[groups[gi].cats.findIndex((x) => x.cat === NOW.cat)]?.click(); }
+  /* já abre no que está tocando: clica sozinho na categoria (ou temporada) atual */
+  pg.firstChild.children[SER ? [...seasons(SER.list).keys()].indexOf(SER.cur.s) : [...by.keys()].indexOf(NOW.cat)]?.click();
   const cu = pg.querySelector('.cur'); if (cu) cu.parentNode.scrollTop = cu.offsetTop - cu.parentNode.clientHeight / 2;
   pg.querySelectorAll('.on').forEach((r) => { r.parentNode.scrollTop = Math.max(0, r.offsetTop - 60); });
 }
-edge.onclick = () => (drawerOpen() ? shut() : openDrawer());
+edge.onclick = () => { if (edge.hasAttribute('data-menu')) drawerOpen() ? shut() : openDrawer(); };
 pl.addEventListener('cancel', (e) => { if (drawerOpen()) { e.preventDefault(); shut(); } });   // Esc fecha primeiro o menu, depois o player
 
 /* Controles: botões embaixo, somem sozinhos com o vídeo rodando. */
