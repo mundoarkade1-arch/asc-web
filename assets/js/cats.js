@@ -1,5 +1,5 @@
-// Organização das categorias por assunto. TV ao vivo: Jogos do dia, Canais abertos, Canais 24 horas, Documentários, Novelas, Filmes e séries,
-// Esportes... e por último Rádio e Adultos. Filmes/Séries: Lançamentos primeiro, depois Streamings e gêneros, adulto por último.
+// Organização das categorias por assunto. TV ao vivo: Jogos do dia, Lutas, Reality shows, Canais abertos, Esportes, Filmes e séries...
+// Canais 24 horas, e por último Outros, Rádio e Adultos. Filmes/Séries: Lançamentos primeiro, depois Streamings e gêneros, adulto por último.
 const nz = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const ADULT = /adult|xxx|\+\s?18|18\s?\+|porn|er[óo]tic|sexo|hentai|nsfw/i;
 const RADIO = /r[aá]dio|radio/i;
@@ -8,13 +8,17 @@ const H24_SRC = '(^|[^a-z0-9])(24 ?(h|hs|hr|hrs|horas?)|24[\\/x -]?7)(?![a-z0-9]
 const H24 = new RegExp(H24_SRC, 'i'), H24_ALL = new RegExp(H24_SRC, 'gi');
 export const is24h = (s) => H24.test(String(s || ''));
 const SEC24 = 'Canais 24 horas';
+/* Ordem na tela = ordem desta lista (e também a prioridade quando o nome cai em duas): Jogos do dia, Lutas, Reality, Canais abertos
+   (Globo/Record/SBT/Band regionais), Esportes, Filmes e séries... Canais 24 horas vêm depois dos assuntos de TV, e Outros, Rádio e Adultos por último. */
 const LIVE = [
   ['Jogos do dia', /jogos?\s*(do\s*)?dia|jogos?\s*de\s*hoje|jogos?\s*ao\s*vivo|eventos?|ppv|rodada/i],
-  ['Canais abertos', /abert/i],
-  ['Documentários', /document/i],
-  ['Novelas', /novela|dorama|retr[ôo]|cl[aá]ssic/i],
+  ['Lutas', /(^|[^a-z])(lutas?|ufc|mma|boxe|combate|wwe|fight)([^a-z]|$)/i],
+  ['Reality shows', /reality|bbb|big\s*brother|fazenda|patr[aã]o|power\s*couple|no\s*limite|masterchef|ilha\s*record/i],
+  ['Canais abertos', /abert|regional|(^|[^a-z])(globo|record(?!\s*news)|sbt|band|redetv|rede\s*tv)([^a-z]|$)/i],
+  ['Esportes', /esporte|sport|futebol|espn|premiere|nba|nfl|bein/i],
   ['Filmes e séries', /filme|s[ée]rie|cinema|movie|telecine|hbo|netflix|lan[cç]amento|vod/i],
-  ['Esportes', /esporte|sport|futebol|espn|premiere|combate|ufc|nba|nfl|bein/i],
+  ['Novelas', /novela|dorama|retr[ôo]|cl[aá]ssic/i],
+  ['Documentários', /document/i],
   ['Notícias', /not[ií]cia|news|jornal/i],
   ['Infantil', /infantil|kids|crian[cç]a|desenho|cartoon/i],
   ['Música', /m[uú]sica|music|clipe/i],
@@ -53,9 +57,9 @@ export function sectionOf(cat, kind = 'live') {
   if (ADULT.test(raw)) return { name: 'Adultos', rank: 1002 };
   if (kind === 'live') {
     if (RADIO.test(raw)) return { name: 'Rádio', rank: 1001 };
-    if (is24h(raw)) return { name: SEC24, rank: 1.5 };   // todos os "24 horas" numa zona só, antes de cair em "Filmes e séries" etc.
+    if (is24h(raw)) return { name: SEC24, rank: LIVE.length };   // todos os "24 horas" numa zona só (antes de cair em "Filmes e séries" etc.), depois dos assuntos de TV
     const i = LIVE.findIndex(([, re]) => re.test(raw));
-    return i > -1 ? { name: LIVE[i][0], rank: i < 2 ? i : i + 1 } : { name: FALLBACK.live, rank: 500 };
+    return i > -1 ? { name: LIVE[i][0], rank: i } : { name: FALLBACK.live, rank: 500 };
   }
   const list = VOD_LISTS[kind] || VOD, t = nz(raw), i = list.findIndex(([, re]) => re.test(t));
   return i > -1 ? { name: list[i][0], rank: i } : { name: FALLBACK[kind] || FALLBACK.movie, rank: 500 };

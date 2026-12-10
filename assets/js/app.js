@@ -173,9 +173,9 @@ async function config(m) {
 async function start(sess, cache = false) {
   ST.sess = sess;
   $('#auth').hidden = true; $('#app').hidden = false; skeleton();
-  const f = await idbGet('fav'); ST.fav = new Set(Array.isArray(f) ? f : []);
-  const sn = await idbGet('seen'); ST.seen = new Set(Array.isArray(sn) ? sn : []);
-  const pg = await idbGet('prog'); ST.prog = pg && typeof pg === 'object' ? pg : {};   // onde parou: título -> { t } (filme) ou { s, e, t } (série); nunca o endereço
+  const [f, sn, pg] = await Promise.all([idbGet('fav'), idbGet('seen'), idbGet('prog')]);   // juntos: uma espera só, em vez de três em fila
+  ST.fav = new Set(Array.isArray(f) ? f : []); ST.seen = new Set(Array.isArray(sn) ? sn : []);
+  ST.prog = pg && typeof pg === 'object' ? pg : {};   // onde parou: título -> { t } (filme) ou { s, e, t } (série); nunca o endereço
   if (sess.mode !== 'x') {
     const items = sess.items ? sortKinds(sess.items) : loadM3U(sess.text || '');
     if (!total(items)) throw new Error('Nenhum canal encontrado nesta lista.');
