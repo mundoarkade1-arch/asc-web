@@ -1,4 +1,4 @@
-/* Proxy do ASC Player (Cloudflare Worker / Pages Functions → rota /proxy?u=<url>).
+/* Proxy do ASC Player (rota /proxy?u=<url>, rodado por server.mjs).
    Permite que o site em https acesse servidores IPTV em http e sem CORS.
    Segurança: só GET/HEAD; só chamadas do próprio site (Sec-Fetch-Site); sem user:senha na URL;
    bloqueia hosts locais/privados (a cada redirecionamento também); não repassa cookies;

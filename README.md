@@ -4,7 +4,7 @@ Player web para listas IPTV: TV ao vivo, filmes e séries. Site estático, sem b
 
 - Entrada por **Conta IPTV** (servidor, usuário e senha no formato Xtream) ou **Lista M3U** (endereço ou arquivo).
 - Os dados ficam salvos só no navegador; "Sair" apaga.
-- Servidores `http://` (a maioria das listas IPTV) passam pelo proxy do próprio site (`functions/proxy.js`, Cloudflare Pages Functions, rota `/proxy`), o que também evita bloqueio por CORS. Servidores `https://` vão direto. hls.js e mpegts.js ficam em `assets/vendor/`.
+- Servidores `http://` (a maioria das listas IPTV) passam pelo proxy do próprio site (`functions/proxy.js`, rota `/proxy`), o que também evita bloqueio por CORS. Servidores `https://` vão direto. hls.js e mpegts.js ficam em `assets/vendor/`.
 - O app não fornece canais.
 
 ## Abertura (splash)
@@ -26,7 +26,7 @@ Player web para listas IPTV: TV ao vivo, filmes e séries. Site estático, sem b
 - Não há analytics, cookies nem anúncios.
 
 ## Proxy para servidores http
-- **Hospedagem: Cloudflare Worker com arquivos estáticos** (`wrangler.jsonc` + `worker.js`; `.assetsignore` impede que código do Worker vire arquivo público; como reserva, o próprio `worker.js` responde 404 para `/worker.js`, `/functions/*`, `/tests/*`, `/wrangler.jsonc` e `/README.md`). O deploy é o padrão do Workers Builds (`npx wrangler deploy`), sem build command. A pasta `functions/` serve de módulo para o Worker e também funciona em Cloudflare Pages.
+- **Hospedagem: Render (Node, plano grátis).** `server.mjs` serve o site e a rota `/proxy`; `package.json` tem o `npm start`. No Render: Web Service ligado a este repositório, branch `main`, Build `npm install`, Start `npm start`, Instance Type Free. Cada envio ao GitHub publica de novo sozinho. O plano grátis dorme após 15 min sem visitas (a 1ª abertura leva ~1 min) e tem limite mensal de banda. **Por que não Cloudflare:** o provedor IPTV recusava (403) os IPs do Cloudflare; no Render funciona. Qualquer outro host Node (Railway, VPS) serve com o mesmo `server.mjs`. Para rodar local: `npm start` (porta 10000; `PORT` muda).
 - Só GET/HEAD e só chamadas do próprio site (cabeçalho `Sec-Fetch-Site: same-origin`; navegadores muito antigos, como Safari < 16.4, não funcionam com servidores http). Recusa endereços locais/privados e URLs com usuário:senha embutido.
 - Respostas que não são vídeo/áudio/imagem saem como `text/plain` com CSP `sandbox`. Playlists HLS (.m3u8) têm segmentos e chaves reescritos para continuar no proxy; redirecionamentos voltam ao proxy.
 - **Privacidade e custo:** usuário e senha do servidor IPTV e o vídeo passam pelo seu Cloudflare (a função não registra nada). Isso consome a cota de requisições do plano. Recomenda-se uma regra de rate limiting para `/proxy` no painel do Cloudflare, pois quem forjar o cabeçalho (fora de um navegador) poderia usar o proxy.
@@ -49,8 +49,8 @@ O player descobre o motivo real antes de mostrar a mensagem:
 - **Conta (Xtream):** consulta `user_info` e diz se a conta venceu, foi desativada ou estourou o limite de telas (`active_cons` x `max_connections`).
 - **Formato:** o canal ao vivo usa `.m3u8` se a conta libera `m3u8`; se só libera `ts`, usa `.ts` (`allowed_output_formats`, em `assets/js/account.js`). Se o `.m3u8` falhar, o teste também olha o `.ts`.
 - **Identificação (proxy):** se o provedor responde 401/403/461, o proxy tenta **uma vez** de novo identificando-se como VLC. Se também falhar, repassa o erro original.
-- **Bloqueio do Cloudflare:** se a conta está em dia e mesmo assim o provedor recusa, ele provavelmente bloqueia os servidores do Cloudflare. Soluções: entrar com o endereço `https://` do provedor (vai direto do navegador, sem proxy) ou usar o app nativo (TX9/celular).
-- **Portas:** o Worker acessa portas como 8080 ou 25461 em servidores fora do Cloudflare (flag `allow_custom_ports`, padrão na data de compatibilidade usada). Se o provedor estiver atrás do Cloudflare, só valem as portas que o Cloudflare aceita.
+- **Bloqueio por IP:** se a conta está em dia e mesmo assim o provedor recusa, ele provavelmente bloqueia o IP da hospedagem do site (foi o caso do Cloudflare). Soluções: trocar de hospedagem, entrar com o endereço `https://` do provedor (vai direto do navegador, sem proxy) ou usar o app nativo (TX9/celular).
+- **Portas:** o proxy acessa portas como 8080 ou 25461 do provedor sem restrição.
 - **Código 4 do navegador** não significa mais "codec" automaticamente: o navegador usa o mesmo código quando o servidor responde erro HTTP. O diagnóstico confere o servidor primeiro.
 - **Troca de canal rápida:** respostas atrasadas de uma tentativa antiga são ignoradas (`player.js`), e erros fatais de mídia do hls.js ganham uma recuperação antes de passar ao próximo método.
 - Logos e capas passam pelo cache do Cloudflare (24 h).
@@ -145,5 +145,5 @@ A mensagem final diz **qual servidor recusou** e depois de quantos redirecioname
 - **Configurações > Diagnóstico > "Diagnóstico de canais e filmes":** testa a conta, um canal (.m3u8 e .ts) e um filme pelo proxy e mostra, sem usuário nem senha, o status que o provedor devolveu ao Cloudflare, o tempo, o servidor final e o **rastro** dos redirecionamentos (`servidor:status>servidor:status`). Feche o player antes de rodar.
 - **Cabeçalho `x-asc-trace`** (proxy): o mesmo rastro em toda resposta de vídeo. Mensagens de erro do player passam a trazer `[rastro: ...]`.
 - **Filme/série com 404:** o proxy repete o pedido como VLC, sem `Range` e em conexão crua (como já fazia no 403), e o site procura o endereço do item na lista do servidor (`get.php`, igual ao DESK) também quando o erro é 404, não só 403.
-- **Workers Logs** (`wrangler.jsonc`, `observability`): ligados **sem** o registro de invocação, porque a URL do pedido ao proxy carrega usuário e senha do IPTV. O proxy escreve só uma linha JSON `{"px":1,...}` por falha ou abertura de canal/filme (tipo, status, servidor:status de cada salto, tempo, data center), sem caminho, usuário ou senha. Para consultar: painel do Cloudflare > Workers > asc-web > Logs.
+- **Registro:** o proxy escreve só uma linha JSON `{"px":1,...}` por falha ou abertura de canal/filme (tipo, status, servidor:status de cada salto, tempo), sem caminho, usuário ou senha. Veja em Render > Logs.
 - Testes: `node --test tests/*.mjs` (inclui `tests/trace.test.mjs`).

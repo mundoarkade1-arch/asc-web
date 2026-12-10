@@ -1,4 +1,4 @@
-// Servidor Node (Render, Railway, VPS...): serve o site e a rota /proxy, com o mesmo proxy do Cloudflare (functions/proxy.js).
+// Servidor Node (Render, Railway, VPS...): serve o site e a rota /proxy, com o proxy de functions/proxy.js.
 // Os arquivos internos respondem 404.
 import http from 'node:http';
 import { createReadStream } from 'node:fs';
@@ -15,7 +15,7 @@ const TYPES = {
   '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png',
   '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json',
 };
-// Mesmos cabeçalhos de segurança do arquivo _headers.
+// Cabeçalhos de segurança de todas as respostas do site.
 const SEC = {
   'content-security-policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' https: data:; media-src 'self' blob: https: http:; connect-src 'self' https:; worker-src blob:; font-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'; frame-ancestors 'none'",
   'x-content-type-options': 'nosniff',

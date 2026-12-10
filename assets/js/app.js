@@ -379,24 +379,24 @@ async function diagnose0(url, title, err, outer) {
     const { st, ours, ct, sandbox, txt, host, hops } = r;
     lastTrace = r.trace || '';
     const vod = /\/(movie|series)\//i.test(url);
-    if (viaP && !ours && !sandbox) return 'Este endereço é http:// e o site não tem o proxy (Cloudflare Worker). Sem ele o navegador bloqueia o canal. Hospedagens como o GitHub Pages não têm proxy.';
+    if (viaP && !ours && !sandbox) return 'Este endereço é http:// e o site não tem o proxy. Sem ele o navegador bloqueia o canal. Hospedagens só de arquivos, como o GitHub Pages, não têm proxy.';
     if (ours && st === 403) return `O proxy recusou a chamada (${txt}). Atualize a página (Ctrl+F5) ou tente outro navegador.`;
-    if (ours && st === 502) return 'O proxy do site não conseguiu falar com o servidor do canal. Ele pode estar offline ou bloquear os servidores do Cloudflare (comum em provedores IPTV).';
+    if (ours && st === 502) return 'O proxy do site não conseguiu falar com o servidor do canal. Ele pode estar offline ou bloquear o endereço do servidor do site (comum em provedores IPTV).';
     if (st === 401 || st === 403) {
       return (await accountWhy())
         || (vod ? `O servidor de filmes e séries${host ? ' (' + host + ')' : ''} recusou o acesso do site (HTTP ${st}). A conta está em dia e os canais abrem, então esse servidor só aceita o seu aparelho. Para filmes e séries, use o app ASC no TX9 ou no celular.`
-          : viaP ? `O provedor recusou o acesso (HTTP ${st}) quando o site pediu pelo proxy${host ? ' (servidor ' + host + ')' : ''}. A conta parece em dia e sem excesso de telas, então o provedor deve bloquear os servidores do Cloudflare. Se ele tiver endereço https://, entre com esse endereço. Ou use o app ASC no TX9 ou no celular.`
+          : viaP ? `O provedor recusou o acesso (HTTP ${st}) quando o site pediu pelo proxy${host ? ' (servidor ' + host + ')' : ''}. A conta parece em dia e sem excesso de telas, então o provedor deve bloquear o endereço do servidor do site. Se ele tiver endereço https://, entre com esse endereço. Ou use o app ASC no TX9 ou no celular.`
           : `O provedor recusou o acesso (HTTP ${st}). A conta parece em dia. Pergunte ao provedor se este canal e este formato estão liberados.`);
     }
     if (st === 404 && vod) return `O servidor de filmes e séries${host ? ' (' + host + ')' : ''} não achou este arquivo no endereço montado pela API (HTTP 404).`;
-    if (st === 404) return 'O provedor respondeu que não encontrou este canal (HTTP 404). Canais 24 horas e adultos às vezes demoram para ligar no provedor; se continuar, a lista pode estar desatualizada.';
+    if (st === 404) return 'O provedor respondeu que não encontrou este canal (HTTP 404). A lista pode estar desatualizada.';
     if (st >= 400) return `O provedor respondeu HTTP ${st}${txt ? ' — ' + txt : ''}.`;
     if (codec) return CODEC;
     return `O servidor respondeu (HTTP ${st}, ${ct || 'sem tipo'}), mas o navegador não conseguiu tocar. ${/4k|hevc|h\.?265/i.test(title) ? 'Canais 4K costumam usar HEVC/H.265, que muitos navegadores não decodificam.' : 'O formato ou codec pode não ser suportado.'}`;
   } catch (e) {
     if (e?.name !== 'AbortError' && !viaP && learnProxy(url)) return LEARNED;   // o navegador não conseguiu falar direto (CORS): passa a usar o proxy e tenta de novo
     return e?.name === 'AbortError' ? 'O servidor do canal demorou demais para responder (mais de 12 s). Provavelmente está fora do ar.'
-      : viaP ? 'Não foi possível falar com o proxy do site. Confira a conexão e se o site está publicado no Cloudflare Workers.'
+      : viaP ? 'Não foi possível falar com o proxy do site. Confira a conexão e se o site está no ar.'
       : 'O servidor do canal não aceitou o acesso direto do navegador (CORS) nem pelo proxy, ou está offline.';
   }
 }
@@ -428,7 +428,7 @@ async function play(title, url, kind, tries = 0, fromList = false) {
      Filme/série e novas tentativas: confere se há tela livre. */
   if (live && tries === 0) await sleep(ZAP_MS); else if (!(await waitSlot(id))) return;
   if (id !== playId || !pl.open) return;
-  say(slow ? 'Carregando… canais 24 horas e adultos podem demorar alguns segundos para abrir.' : 'Carregando…');
+  say('Carregando…');
   const fail = (e) => (id !== playId || !pl.open ? Promise.resolve() : diagnose(url, title, e, pac.signal, kind)).then(async (dg) => {
     if (!dg) return;
     if (dg.now && tries === 0) { say(dg.m); return play(title, url, kind, 1, true); }   // o endereço agora sai pelo proxy (viaProxy já sabe)

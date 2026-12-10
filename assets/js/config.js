@@ -20,7 +20,7 @@ function radios(name, legend, opts, cur, pick, hint) {
 }
 const check = (label, on, pick, sub) => h('label', { class: 'chk cfg-chk' }, h('input', { type: 'checkbox', checked: on, onchange: (e) => pick(e.target.checked) }), h('span', {}, label, sub ? h('small', {}, sub) : null));
 
-/** Teste do proxy: 5 idas e voltas ao Worker. Mostra o data center da Cloudflare que atende você (se for longe, o vídeo demora mais). */
+/** Teste do proxy: 5 idas e voltas ao proxy. */
 export async function pingProxy(n = 5) {
   const t = []; let info = {};
   for (let i = 0; i < n; i++) {
@@ -81,10 +81,10 @@ export function buildConfig({ lists, activeId, msg, act }) {
   root.append(sec('Desempenho', check('Modo leve', c.lite, (v) => { setCfg({ lite: v }); document.documentElement.classList.toggle('lite', v); }, 'Desliga desfoques e animações. Ajuda em TV box e aparelhos fracos.')));
 
   /* ----- diagnóstico ----- */
-  const out = h('p', { class: 'cfg-hint', role: 'status' }, 'Mede o tempo de resposta do proxy e mostra qual data center da Cloudflare atende você.');
+  const out = h('p', { class: 'cfg-hint', role: 'status' }, 'Mede o tempo de resposta do proxy do site.');
   const pb = btn('Testar proxy', async () => {
     pb.disabled = true; out.textContent = 'Testando…';
-    try { const r = await pingProxy(); out.textContent = `Resposta do proxy: ${r.med} ms (melhor ${r.min}, pior ${r.max}). Data center: ${r.colo || 'desconhecido'}${r.country ? ' · ' + r.country : ''}. Versão do proxy: ${r.v ?? '?'}.`; }
+    try { const r = await pingProxy(); out.textContent = `Resposta do proxy: ${r.med} ms (melhor ${r.min}, pior ${r.max}). Versão do proxy: ${r.v ?? '?'}.`; }
     catch (e) { out.textContent = 'Não consegui falar com o proxy: ' + (e.message || 'erro de rede'); }
     pb.disabled = false;
   });

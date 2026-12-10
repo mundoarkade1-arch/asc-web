@@ -60,7 +60,7 @@ export function plan(url, kind = 'live', { slow = false, pref = '' } = {}) {
   }
   const tsUrl = url.replace(/\.m3u8?(\?.*)?$/i, '.ts$1');
   if (DIRECT.has(ext)) {
-    /* Filme/série em http://: o proxy (Cloudflare) é a 1ª forma; muitos servidores de filmes recusam os IPs do Cloudflare (403), então a 2ª é o próprio navegador pedir
+    /* Filme/série em http://: o proxy é a 1ª forma; muitos servidores de filmes recusam os IPs de hospedagem (403), então a 2ª é o próprio navegador pedir
        o arquivo (raw). O navegador só deixa isso se o usuário liberar "Conteúdo não seguro" para o site (ou se o site for http). Quem já funcionou num servidor passa a ser a 1ª. */
     const d = { m: 'direct', url };
     if (live || !/^http:\/\//i.test(url)) return [d];
