@@ -256,6 +256,7 @@ async function showInfo(c) {
   $('#snp').textContent = s?.plot || 'Sinopse não disponível para este título.';
 }
 $('#snx').onclick = () => $('#sn').close();
+$('#sn').addEventListener('click', (e) => { if (e.target === e.currentTarget) e.currentTarget.close(); });   // clique fora do card (no fundo escuro) fecha
 /* Banner do Início: os 10 filmes e as 10 séries mais novos (lançamentos primeiro), sem conteúdo adulto, passando sozinhos. */
 function hero() {
   clearInterval(heroTimer);

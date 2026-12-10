@@ -46,3 +46,4 @@ html.lite .slide .bg{filter:brightness(.45)}
 #sni{width:min(280px,38%);flex:none;object-fit:cover;background:var(--pn)}
 #sn .snb{flex:1;min-width:0;padding:24px;overflow:auto}
 @media(max-width:640px){#sn[open]{flex-direction:column}#sni{width:100%;max-height:34dvh;object-position:top}#sn .snb{padding:18px}}
+#sn #snx{position:absolute;top:10px;right:10px;z-index:1;width:36px;height:36px;border-radius:50%;border:0;background:#000b;color:#fff;font-size:18px;line-height:1;cursor:pointer}#sn #snx:hover{background:#000}#sn #snt{padding-right:40px}
