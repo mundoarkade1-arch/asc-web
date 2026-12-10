@@ -6,7 +6,7 @@ html.playing #app,html.playing #auth{visibility:hidden}
 
 /* Modo leve (Configurações): sem desfoques nem animações, para aparelhos fracos. */
 html.lite *,html.lite *::before,html.lite *::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}
-html.lite .glass,html.lite #nav,html.lite .pg{-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
+html.lite .glass,html.lite #nav,html.lite .pc{-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
 html.lite .slide .bg{filter:brightness(.45)}
 
 /* Configurações */

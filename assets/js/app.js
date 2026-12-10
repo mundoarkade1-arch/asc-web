@@ -525,7 +525,7 @@ const stepTo = (d) => {
 };
 $('#plp').onclick = () => stepTo(-1); $('#pln').onclick = () => stepTo(1);
 /* Anterior/Próximo e a aba do menu lateral só aparecem quando servem (canal ao vivo e série têm menu; filme não). */
-const navBtns = () => { const n = SER ? SER.list.length : NOW ? peers(NOW).length : 0; $('#plp').hidden = $('#pln').hidden = n < 2; $('#plm').hidden = !(NOW && (NOW.kind === 'live' || SER)); };
+const navBtns = () => { const n = SER ? SER.list.length : NOW ? peers(NOW).length : 0; $('#plp').hidden = $('#pln').hidden = n < 2; edge.hidden = !(NOW && (NOW.kind === 'live' || SER)); $('#plml').textContent = SER ? `T${SER.cur.s} · E${SER.cur.e}` : NOW ? catParts(NOW.cat).label : ''; };
 
 /* TV ao vivo: o que passa agora e o que vem depois (só contas Xtream; lista M3U não traz guia). Atualiza a cada minuto. */
 let gT = 0;
@@ -541,18 +541,16 @@ function showGuide(c) {
   draw(); gT = setInterval(draw, 60000);
 }
 
-/* Menu lateral de vidro: canal ao vivo = categorias → canais (com o programa de agora); série = temporadas → episódios. O vídeo segue passando por trás. */
+/* Grade de vidro (botão no topo): canal ao vivo = assunto → categoria → canais; série = temporadas → episódios. Cada escolha abre uma coluna ao lado; o vídeo segue passando por trás. */
 const pg = $('#pg'), edge = $('#plm'), fills = new WeakMap();
 let io = null;
 const drawerOpen = () => pl.hasAttribute('data-g');
 function shut() { pl.removeAttribute('data-g'); pg.inert = true; edge.setAttribute('aria-expanded', 'false'); }
-/* Pasta que abre e fecha; o conteúdo só é montado na 1ª vez que abre. */
-const fold = (head, body, open = false) => {
-  const d = h('details', { class: 'fold' }, h('summary', {}, ...head), h('div', {}));
-  const fill = () => { if (!d.lastChild.firstChild) d.lastChild.replaceChildren(...body()); };
-  d.addEventListener('toggle', () => { if (d.open) fill(); });
-  if (open) { d.open = true; fill(); }
-  return d;
+const show = (level, nodes, cls = '') => { while (pg.children.length > level) pg.lastChild.remove(); pg.append(h('div', { class: 'pc ' + cls }, ...nodes)); pg.scrollLeft = pg.scrollWidth; };
+/* Linha com seta ›: ao clicar, abre ao lado a coluna com o que há dentro dela. */
+const branch = (label, count, kids, cls = '') => {
+  const b = h('button', { class: 'pr', type: 'button', onclick: () => { b.parentNode.querySelector('.on')?.classList.remove('on'); b.classList.add('on'); show([...pg.children].indexOf(b.parentNode) + 1, kids(), cls); } }, h('span', {}, label), h('small', {}, count), h('i', {}, '›'));
+  return b;
 };
 const chRow = (c) => {
   const sub = h('small', {}), b = h('button', { class: 'grow' + (c === NOW ? ' cur' : ''), type: 'button', onclick: () => { shut(); open(c); } }, art(c), h('span', {}, h('b', {}, c.name), sub)), id = ST.api && streamId(c.url);
@@ -564,15 +562,20 @@ const chRows = (list) => {   // 150 por vez: uma categoria pode ter milhares
   if (list.length > 150) { const m = h('button', { class: 'btn ghost more', type: 'button', onclick: () => m.replaceWith(...chRows(list.slice(150))) }, `Mostrar mais (${fmt(list.length - 150)})`); out.push(m); }
   return out;
 };
-const liveFolds = () => (ST.cats.live || []).map((g) => fold([g.name, h('small', {}, fmt(g.count))],
-  () => (g.cats.length > 1 ? g.cats.map((x) => fold([x.label, h('small', {}, fmt(x.count))], () => chRows(peers({ kind: 'live', cat: x.cat })), x.cat === NOW.cat)) : chRows(peers({ kind: 'live', cat: g.cats[0].cat }))),
-  g.cats.some((x) => x.cat === NOW.cat)));
-const epFolds = () => [...seasons(SER.list)].map(([s, es]) => fold([`Temporada ${s}`, h('small', {}, `${es.length} ep.`)], () => [h('div', { class: 'eps' }, ...es.map((e) => epBtn(SER.c, SER.list, e)))], es.includes(SER.cur)));
+const liveRows = (groups) => groups.map((g) => branch(g.name, fmt(g.count),
+  () => (g.cats.length > 1 ? g.cats.map((x) => branch(x.label, fmt(x.count), () => chRows(peers({ kind: 'live', cat: x.cat })))) : chRows(peers({ kind: 'live', cat: g.cats[0].cat })))));
+const seasonRows = () => [...seasons(SER.list)].map(([s, es]) => branch(`Temporada ${s}`, `${es.length} ep.`, () => es.map((e) => epBtn(SER.c, SER.list, e)), 'eps'));
 function openDrawer() {
-  io?.disconnect(); io = new IntersectionObserver((es) => es.forEach((x) => { if (x.isIntersecting) { io.unobserve(x.target); fills.get(x.target)?.(); } }), { root: pg });
-  pg.replaceChildren(h('h2', { class: 'pgh' }, SER ? SER.c.name : 'Categorias'), ...(SER ? epFolds() : liveFolds()));
+  io?.disconnect(); io = new IntersectionObserver((es) => es.forEach((x) => { if (x.isIntersecting) { io.unobserve(x.target); fills.get(x.target)?.(); } }));
+  const groups = ST.cats.live || [];
+  show(0, SER ? seasonRows() : liveRows(groups));
   pl.setAttribute('data-g', ''); pg.inert = false; edge.setAttribute('aria-expanded', 'true');
-  const cu = pg.querySelector('.cur'); if (cu) pg.scrollTop = cu.offsetTop - pg.clientHeight / 2;   // já abre mostrando o canal/episódio atual
+  /* já abre no que está tocando: clica sozinho no assunto e na categoria (ou na temporada) atuais */
+  const first = pg.firstChild.children;
+  if (SER) first[[...seasons(SER.list).keys()].indexOf(SER.cur.s)]?.click();
+  else { const gi = groups.findIndex((g) => g.cats.some((x) => x.cat === NOW.cat)); first[gi]?.click(); if (groups[gi]?.cats.length > 1) pg.children[1]?.children[groups[gi].cats.findIndex((x) => x.cat === NOW.cat)]?.click(); }
+  const cu = pg.querySelector('.cur'); if (cu) cu.parentNode.scrollTop = cu.offsetTop - cu.parentNode.clientHeight / 2;
+  pg.querySelectorAll('.on').forEach((r) => { r.parentNode.scrollTop = Math.max(0, r.offsetTop - 60); });
 }
 edge.onclick = () => (drawerOpen() ? shut() : openDrawer());
 pl.addEventListener('cancel', (e) => { if (drawerOpen()) { e.preventDefault(); shut(); } });   // Esc fecha primeiro o menu, depois o player
