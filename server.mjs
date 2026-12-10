@@ -29,7 +29,7 @@ const cache = (p) => p.startsWith('/assets/fonts/') ? 'public, max-age=604800, i
   : p.startsWith('/assets/vendor/') ? 'public, max-age=86400, stale-while-revalidate=604800' : 'no-cache';
 const notFound = (res) => { res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8', 'x-content-type-options': 'nosniff' }); res.end('Não encontrado'); };
 
-http.createServer(async (req, res) => {
+const server = http.createServer(async (req, res) => {
   const ac = new AbortController();
   res.on('close', () => { if (!res.writableFinished) ac.abort(); });   // navegador fechou: cancela o pedido ao provedor
   try {
@@ -53,4 +53,13 @@ http.createServer(async (req, res) => {
     if (req.method === 'HEAD') return res.end();
     createReadStream(file).pipe(res);
   } catch { if (!res.headersSent) { res.writeHead(500, { 'content-type': 'text/plain; charset=utf-8' }); } res.end('Erro interno'); }
-}).listen(Number(process.env.PORT) || 10000, '0.0.0.0', () => console.log('ASC web no ar'));
+});
+/* O balanceador do Render mantém conexões abertas por mais de 60 s; com o padrão do Node (5 s) ele às vezes reaproveita uma conexão já fechada e dá erro 502 sem motivo. */
+server.keepAliveTimeout = 120000; server.headersTimeout = 125000;
+server.listen(Number(process.env.PORT) || 10000, '0.0.0.0', () => console.log('ASC web no ar'));
+// Um erro solto num pedido não derruba o servidor (reiniciar leva ~1 min no plano grátis).
+process.on('uncaughtException', (e) => console.error('erro', e?.message || e));
+process.on('unhandledRejection', (e) => console.error('erro', e?.message || e));
+/* Plano grátis do Render dorme após 15 min sem visitas e a 1ª abertura leva ~1 min. Um pedido a si mesmo a cada 10 min mantém acordado
+   (750 h grátis por mês cobrem 1 serviço ligado o mês todo; para desligar, apague este bloco). RENDER_EXTERNAL_URL só existe no Render. */
+if (process.env.RENDER_EXTERNAL_URL) setInterval(() => fetch(process.env.RENDER_EXTERNAL_URL + '/').catch(() => {}), 10 * 60 * 1000).unref();
