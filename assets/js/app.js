@@ -158,7 +158,7 @@ const ACT = {
   async clearCatalog() { for (const e of await getLists()) if (e.mode === 'x') await idbSet(ckey(e), null); cfgMsg = 'Catálogos salvos apagados. Eles voltam a ser baixados da próxima vez.'; go('config'); },
   async wipe() {
     for (const e of await getLists()) await dropList(e.id);
-    await idbSet('lists', []); await idbSet('session', null); await idbSet('fav', null); await idbSet('seen', null);
+    await idbSet('lists', []); await idbSet('session', null); await idbSet('fav', null); await idbSet('seen', null); await idbSet('prog', null);
     try { localStorage.removeItem('asc_fu'); localStorage.removeItem('asc_vd'); localStorage.removeItem('asc_cfg'); } catch { /* ok */ }
     location.reload();
   },
@@ -175,6 +175,7 @@ async function start(sess, cache = false) {
   $('#auth').hidden = true; $('#app').hidden = false; skeleton();
   const f = await idbGet('fav'); ST.fav = new Set(Array.isArray(f) ? f : []);
   const sn = await idbGet('seen'); ST.seen = new Set(Array.isArray(sn) ? sn : []);
+  const pg = await idbGet('prog'); ST.prog = pg && typeof pg === 'object' ? pg : {};   // onde parou: título -> { t } (filme) ou { s, e, t } (série); nunca o endereço
   if (sess.mode !== 'x') {
     const items = sess.items ? sortKinds(sess.items) : loadM3U(sess.text || '');
     if (!total(items)) throw new Error('Nenhum canal encontrado nesta lista.');
@@ -206,7 +207,7 @@ const card = (c) => {
     const k = fk(c); ST.fav.has(k) ? ST.fav.delete(k) : ST.fav.add(k); idbSet('fav', [...ST.fav]);
     star.setAttribute('aria-pressed', String(isFav(c))); star.textContent = isFav(c) ? '★' : '☆'; if (onFav) onFav();
   } }, isFav(c) ? '★' : '☆');
-  return h('div', { class: 'cw ' + c.kind }, h('button', { class: 'cardb ' + c.kind, type: 'button', onclick: () => open(c) }, art(c), h('b', {}, c.name), c.cat && c.kind !== 'live' ? h('small', {}, catParts(c.cat).label) : ''), star);
+  return h('div', { class: 'cw ' + c.kind }, h('button', { class: 'cardb ' + c.kind, type: 'button', onclick: () => openAny(c) }, art(c), h('b', {}, c.name), c.cat && c.kind !== 'live' ? h('small', {}, catParts(c.cat).label) : ''), star);
 };
 const withImg = (a) => a.filter((c) => isImg(c.logo));
 const spread = (a, n) => (a.length <= n ? a : Array.from({ length: n }, (_, i) => a[Math.floor((i * a.length) / n)]));
@@ -230,10 +231,24 @@ async function synopsis(c) {
   }
   synCache.set(k, out); return out;
 }
+const openAny = (c) => (c.kind === 'live' ? open(c) : showInfo(c));   // filme e série abrem o pop-up primeiro; canal ao vivo vai direto
+const firstEp = (list) => { const a = [...list].sort((x, y) => x.s - y.s || x.e - y.e); return a.find((x) => x.s > 0) || a[0]; };
 async function showInfo(c) {
-  const d = $('#sn'), name = nm(c.name);
+  const d = $('#sn'), name = nm(c.name), g = ST.prog?.[fk(c)], series = c.kind === 'series', img = $('#sni'), btn = $('#sng');
   $('#snt').textContent = name; $('#snm').textContent = c.cat ? catParts(c.cat).label : ''; $('#snp').textContent = 'Carregando sinopse…';
-  $('#sng').textContent = c.kind === 'series' ? 'Ver episódios' : 'Assistir'; $('#sng').onclick = () => { d.close(); open(c); };
+  img.hidden = !isImg(c.logo); img.onerror = () => { img.hidden = true; }; if (isImg(c.logo)) img.src = imgSrc(c.logo);
+  btn.disabled = false;
+  btn.textContent = series ? (g ? `Continuar · T${g.s} E${g.e}${g.t ? ' · ' + clock(g.t) : ''}` : 'Começar') : g ? `Continuar · ${clock(g.t)}` : 'Assistir';
+  $('#sne').hidden = !series; $('#sne').onclick = () => { d.close(); open(c); };
+  btn.onclick = async () => {
+    if (!series) { d.close(); return open(c, g?.t || 0); }
+    btn.disabled = true;
+    try {
+      const list = await epList(c), e = (g && list.find((x) => x.s === g.s && x.e === g.e)) || firstEp(list);
+      if (!e) throw new Error('sem episódios');
+      d.close(); curCat = c.cat || ''; playEp(c, list, e, e.s === g?.s && e.e === g?.e ? g.t : 0);
+    } catch { btn.disabled = false; $('#snm').textContent = 'Não foi possível carregar os episódios. Tente de novo.'; }
+  };
   d.showModal();
   const s = await synopsis(c).catch(() => null);
   if (!d.open || $('#snt').textContent !== name) return;
@@ -252,7 +267,7 @@ function hero() {
     const p = new Image(); p.className = 'pst'; p.alt = ''; p.referrerPolicy = 'no-referrer'; p.src = imgSrc(c.logo);
     return h('article', { class: 'slide', onclick: () => showInfo(c) }, bg, h('div', { class: 'sc' }, h('span', { class: 'kind' }, 'Lançamento · ' + (c.kind === 'series' ? 'Série' : 'Filme')), h('h2', {}, c.name), c.cat ? h('p', { class: 'cat' }, catParts(c.cat).label) : '',
       h('div', { class: 'acts' },
-        h('button', { class: 'btn', type: 'button', onclick: (e) => { e.stopPropagation(); open(c); } }, c.kind === 'series' ? 'Ver episódios' : 'Assistir'),
+        h('button', { class: 'btn', type: 'button', onclick: (e) => { e.stopPropagation(); showInfo(c); } }, c.kind === 'series' ? 'Ver episódios' : 'Assistir'),
         h('button', { class: 'btn ghost', type: 'button', onclick: (e) => { e.stopPropagation(); showInfo(c); } }, 'Sinopse'))), p);
   }));
   const n = h('span', {}, `1 de ${f.length}`), calm = matchMedia('(prefers-reduced-motion:reduce)').matches;
@@ -500,6 +515,19 @@ pl.addEventListener('keydown', (e) => {
 });
 /* Série: o que já foi visto fica só neste navegador (série + temporada + episódio; nunca o endereço, que leva usuário e senha). */
 let SER = null;   // série tocando: { c, list, cur }
+let RESUME = 0, armed = false, lastSave = 0;   // RESUME: segundo onde o próximo vídeo começa; armed: só grava depois que o vídeo atual carregou (evita gravar o tempo do vídeo anterior)
+video.addEventListener('loadedmetadata', () => { armed = true; lastSave = 0; if (RESUME > 0 && video.duration > RESUME + 5) video.currentTime = RESUME; RESUME = 0; });   // shortcut: se o 1º método de reprodução falhar depois dos metadados, a retomada se perde; quando virar problema, guardar RESUME até o 'playing'
+function saveProg(force) {
+  const c = SER?.c || NOW, d = video.duration, t = video.currentTime;
+  if (!armed || !c || c.kind === 'live' || !(d > 0) || !isFinite(d) || t < 10 || (!force && Math.abs(t - lastSave) < 5)) return;
+  lastSave = t; ST.prog ||= {}; const k = fk(c);
+  if (SER) {   // série: passou de 90% = aponta para o próximo episódio; sem próximo, zera
+    const n = SER.list[SER.list.indexOf(SER.cur) + 1];
+    if (t > d * 0.9) { if (n) ST.prog[k] = { s: n.s, e: n.e, t: 0 }; else delete ST.prog[k]; } else ST.prog[k] = { s: SER.cur.s, e: SER.cur.e, t: Math.floor(t) };
+  } else if (t > d * 0.95) delete ST.prog[k]; else ST.prog[k] = { t: Math.floor(t) };
+  idbSet('prog', ST.prog);
+}
+video.addEventListener('pause', () => saveProg(true));
 const sk = (c, e) => `${c.name}|${e.s}|${e.e}`;
 const markSeen = () => { const k = SER && sk(SER.c, SER.cur); if (k && !ST.seen.has(k)) { ST.seen.add(k); idbSet('seen', [...ST.seen]); } };
 /* Episódio: dourado = já assistido, laranja = o que está passando, sem cor = ainda não viu. */
@@ -512,7 +540,7 @@ const seasons = (list) => { const m = new Map(); for (const e of list) (m.get(e.
 function showEps(c, list) {
   $('#epl').replaceChildren(...(list.length ? [...seasons(list)].flatMap(([s, eps]) => [h('h3', {}, `Temporada ${s}`), h('div', { class: 'eps' }, ...eps.map((e) => epBtn(c, list, e)))]) : [h('p', {}, 'Nenhum episódio disponível.')]));
 }
-function playEp(c, list, e) { SER = { c, list, cur: e }; NOW = c; showGuide(c); navBtns(); play(c.name, e.url, 'series'); $('#pls').textContent = `Temporada ${e.s} · Episódio ${e.e}${e.title && e.title !== c.name ? ' — ' + e.title : ''}`; }
+function playEp(c, list, e, t = 0) { RESUME = t; armed = false; SER = { c, list, cur: e }; NOW = c; showGuide(c); navBtns(); play(c.name, e.url, 'series'); $('#pls').textContent = `Temporada ${e.s} · Episódio ${e.e}${e.title && e.title !== c.name ? ' — ' + e.title : ''}`; }
 /* Anterior/Próximo: os itens da mesma categoria, na ordem da lista (TV ao vivo e filmes); em série, o episódio anterior/seguinte. */
 const peers = (c) => {
   if (!catIdx) { catIdx = {}; for (const k of ['live', 'movie']) { const m = new Map(); for (const x of ST.items[k]) (m.get(x.cat) || m.set(x.cat, []).get(x.cat)).push(x); catIdx[k] = m; } }
@@ -599,6 +627,7 @@ video.addEventListener('timeupdate', () => {
   if (!scrub) psk.value = (video.currentTime / d) * 1000;
   ptm.textContent = `${clock(video.currentTime)} / ${clock(d)}`;
   if (SER && video.currentTime > d * 0.9) markSeen();   // viu quase tudo: conta como assistido
+  saveProg();
 });
 video.addEventListener('ended', markSeen);
 psk.addEventListener('input', () => { scrub = true; if (isFinite(video.duration)) video.currentTime = (psk.value / 1000) * video.duration; });
@@ -607,18 +636,21 @@ $('#pmu').onclick = () => { const mute = !(video.muted || video.volume === 0); v
 pvl.addEventListener('input', () => { video.volume = +pvl.value; video.muted = video.volume === 0; });
 video.addEventListener('volumechange', () => { pl.toggleAttribute('data-m', video.muted || video.volume === 0); pvl.value = video.muted ? 0 : video.volume; });
 
-async function open(c) {
+async function open(c, t = 0) {
+  RESUME = t; armed = false;
   curCat = c.cat || ''; NOW = c; SER = null; showGuide(c); navBtns();
   if (!c.sid && !c.eps) return play(c.name, c.url, c.kind);
   const d = $('#ep'), box = $('#epl'); $('#ept').textContent = c.name; d.showModal();
   if (c.eps) return showEps(c, c.eps);
   box.replaceChildren(h('p', { role: 'status' }, 'Carregando episódios…'));
-  try {
-    const { base, u, p, q } = ST.api, info = await q(`get_series_info&series_id=${c.sid}`), list = [];
-    for (const [s, eps] of Object.entries(info.episodes || {})) for (const e of eps)
-      list.push({ s: +(e.season || s), e: +e.episode_num, title: e.title, url: `${base}/series/${encodeURIComponent(u)}/${encodeURIComponent(p)}/${e.id}.${e.container_extension || 'mp4'}` });
-    showEps(c, list);
-  } catch { box.replaceChildren(h('p', { class: 'err' }, 'Não foi possível carregar os episódios. Tente de novo.')); }
+  try { showEps(c, await epList(c)); } catch { box.replaceChildren(h('p', { class: 'err' }, 'Não foi possível carregar os episódios. Tente de novo.')); }
+}
+async function epList(c) {
+  if (c.eps) return c.eps;
+  const { base, u, p, q } = ST.api, info = await q(`get_series_info&series_id=${c.sid}`), list = [];
+  for (const [s, eps] of Object.entries(info.episodes || {})) for (const e of eps)
+    list.push({ s: +(e.season || s), e: +e.episode_num, title: e.title, url: `${base}/series/${encodeURIComponent(u)}/${encodeURIComponent(p)}/${e.id}.${e.container_extension || 'mp4'}` });
+  return list;
 }
 $('#epx').onclick = () => $('#ep').close();
 
@@ -716,7 +748,7 @@ $('#form').addEventListener('submit', async (e) => {
   const score = (c, q) => { const n = (c._g ??= fold(c.name)), i = n.indexOf(q); return i < 0 ? -1 : i === 0 ? 0 : n[i - 1] === ' ' ? 1 : 2; };
   const close = () => { drop.hidden = true; input.setAttribute('aria-expanded', 'false'); sel = -1; };
   const mark = (i) => { sel = i; opts.forEach((o, j) => o.el.setAttribute('aria-selected', String(j === i))); opts[i]?.el.scrollIntoView({ block: 'nearest' }); };
-  const choose = (c) => { close(); input.value = ''; input.blur(); open(c); };
+  const choose = (c) => { close(); input.value = ''; input.blur(); openAny(c); };
   const run = () => {
     const q = fold(input.value.trim()); if (!q) return close();
     opts = []; const kids = [];
