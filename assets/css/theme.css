@@ -42,9 +42,21 @@ body{background:radial-gradient(1100px 560px at 50% -10%,#0f2a2d,var(--bg) 62%) 
 #splash{background:radial-gradient(700px 420px at 50% 45%,#0f2a2d,var(--bg) 70%)}
 #splash .lot{width:min(92vw,560px);height:auto;aspect-ratio:584/412}
 
-/* Busca geral do Início */
-.gs input{width:100%;max-width:680px;min-height:50px;border-radius:999px;padding-left:22px;background:#e8f1f212;border:1px solid transparent}
-.gs input:focus{background:#e8f1f21c;border-color:var(--ac)}
-#main.home:has(.hero)>.gs{padding-top:84px}.gs+.gres+.hero .slide{padding-top:40px}
-.gres{display:grid;gap:34px;min-width:0}.gsec{display:grid;gap:12px}.gsec .more{justify-self:center}
-@media(max-width:720px){#main.home:has(.hero)>.gs{padding-top:20px}}
+/* Pesquisa da barra do topo: pílula transparente entre Séries e Configurações */
+.nsearch{position:relative;flex:1 1 auto;max-width:440px;min-width:140px;margin:0 14px;align-self:center}
+.nsearch>.ic{position:absolute;left:14px;top:50%;transform:translateY(-50%);width:18px;height:18px;pointer-events:none;color:var(--mut)}
+.nsearch input{width:100%;min-height:40px;padding:0 16px 0 42px;border-radius:999px;background:transparent;border:1px solid #e8f1f233;color:var(--tx)}
+.nsearch input::placeholder{color:var(--mut);opacity:1}
+.nsearch input:focus{background:#e8f1f20f;border-color:var(--ac)}
+#gdrop{position:absolute;top:calc(100% + 8px);left:0;right:0;min-width:300px;max-height:min(70dvh,460px);overflow:auto;overscroll-behavior:contain;padding:6px;border-radius:16px;background:var(--pn2);border:1px solid var(--ln);box-shadow:0 24px 60px #000c;z-index:20}
+#gdrop .gh{margin:8px 10px 2px;color:var(--ac);font:700 .85rem var(--fd)}
+#gdrop .go{display:grid;gap:1px;padding:8px 10px;border-radius:10px;cursor:pointer}
+#gdrop .go b{font-weight:600;font-size:.95rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#gdrop .go small{color:var(--mut);font-size:.78rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#gdrop .go:hover,#gdrop .go[aria-selected=true]{background:#00e5c71f}
+#gdrop .gn{margin:0;padding:14px;color:var(--mut)}
+@media(max-width:720px){
+#app{padding-top:60px}
+.nsearch{position:fixed;top:0;left:0;right:0;z-index:6;max-width:none;margin:0;padding:10px 12px;background:var(--bg)}
+.nsearch>.ic{left:28px;top:calc(50% + 0px)}
+#gdrop{left:12px;right:12px;top:calc(100% - 2px);min-width:0}}

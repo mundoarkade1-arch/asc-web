@@ -287,27 +287,6 @@ const jump = () => {
     h('div', { class: 'quick', role: 'group', 'aria-label': 'Assuntos da TV ao vivo' }, ...g.map((x) => h('button', { class: 'chip', type: 'button', onclick: () => go('live', 'sec:' + x.name) }, x.name, h('i', {}, fmt(x.count))))));
 };
 
-/* Busca geral do Início: acha canais, séries e filmes de uma vez, em seções separadas (nessa ordem). Sem adultos, como o resto do Início. */
-const fold = (x) => x.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-function globalSearch(rest) {
-  const out = h('div', { class: 'gres', hidden: '' }); let t;
-  const show = (on) => { out.hidden = !on; rest.forEach((e) => { e.hidden = on; }); };
-  const run = (raw) => {
-    const q = fold(raw.trim()); if (!q) return show(false);
-    const secs = [['live', 'Canais'], ['series', 'Séries'], ['movie', 'Filmes']].map(([k, title]) => {
-      const v = ST.items[k].filter((c) => (c._g ??= fold(c.name)).includes(q) && !isAdult(c.cat, c.name)); if (!v.length) return '';
-      let n = 30; const g = h('div', { class: 'grid ' + k }), more = h('button', { class: 'btn ghost more', type: 'button' }, 'Mostrar mais');
-      const draw = () => { g.replaceChildren(...v.slice(0, n).map(card)); more.hidden = v.length <= n; };
-      more.onclick = () => { n += 60; draw(); }; draw();
-      return h('section', { class: 'gsec' }, h('div', { class: 'rowh' }, h('h2', {}, title, h('small', { class: 'pfx' }, fmt(v.length)))), g, more);
-    }).filter(Boolean);
-    out.replaceChildren(...(secs.length ? secs : [h('p', { class: 'empty', role: 'status' }, `Nada encontrado para “${raw.trim()}”.`)]));
-    show(true);
-  };
-  const input = h('input', { type: 'search', placeholder: 'Buscar canais, filmes e séries', 'aria-label': 'Buscar em tudo', oninput: (e) => { clearTimeout(t); t = setTimeout(() => run(e.target.value), 200); } });
-  return [h('section', { class: 'gs' }, input), out];
-}
-
 function go(tab, start = '') {
   ST.tab = tab; clearInterval(heroTimer); onFav = null;
   document.querySelectorAll('#nav [data-tab]').forEach((b) => b.setAttribute('aria-current', b.dataset.tab === tab));
@@ -316,8 +295,7 @@ function go(tab, start = '') {
   if (tab === 'home') {
     const jg = secRow('Jogos do dia'), ab = secRow('Canais abertos'), es = secRow('Esportes'), rows = [hero(), favRow(), row('movie'), row('series'), jump(), jg, ab, es];
     if (ST.items.live.length && !jg && !ab && !es) rows.push(row('live'));   // lista sem essas seções: mostra a TV ao vivo inteira
-    const rest = rows.filter((r) => r instanceof Element);
-    return m.replaceChildren(...globalSearch(rest), ...rest);
+    return m.replaceChildren(...rows);
   }
   browse(tab, start, m);
 }
@@ -728,4 +706,37 @@ $('#form').addEventListener('submit', async (e) => {
     try { await start(sess, true); return; } catch (x) { $('#app').hidden = true; return showLogin(x.message); }
   }
   showLogin();
+})();
+
+/* ---------- pesquisa da barra do topo ---------- */
+// Sugestões enquanto digita (até 5 por grupo: Canais, Séries, Filmes). Quem começa com o texto vem primeiro. Sem adultos. Escolher abre o item.
+(() => {
+  const input = $('#gq'), drop = $('#gdrop'); let t, opts = [], sel = -1;
+  const fold = (x) => x.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const score = (c, q) => { const n = (c._g ??= fold(c.name)), i = n.indexOf(q); return i < 0 ? -1 : i === 0 ? 0 : n[i - 1] === ' ' ? 1 : 2; };
+  const close = () => { drop.hidden = true; input.setAttribute('aria-expanded', 'false'); sel = -1; };
+  const mark = (i) => { sel = i; opts.forEach((o, j) => o.el.setAttribute('aria-selected', String(j === i))); opts[i]?.el.scrollIntoView({ block: 'nearest' }); };
+  const choose = (c) => { close(); input.value = ''; input.blur(); open(c); };
+  const run = () => {
+    const q = fold(input.value.trim()); if (!q) return close();
+    opts = []; const kids = [];
+    for (const [k, title] of [['live', 'Canais'], ['series', 'Séries'], ['movie', 'Filmes']]) {
+      const r = []; for (const c of ST.items?.[k] || []) { const sc = score(c, q); if (sc >= 0 && !isAdult(c.cat, c.name)) r.push([sc, c]); }
+      if (!r.length) continue;
+      r.sort((a, b) => a[0] - b[0] || a[1].name.length - b[1].name.length);
+      kids.push(h('div', { class: 'gh' }, title));
+      for (const [, c] of r.slice(0, 5)) { const el = h('div', { class: 'go', role: 'option', 'aria-selected': 'false', onpointerdown: (e) => e.preventDefault(), onclick: () => choose(c) }, h('b', {}, c.name), c.cat && k !== 'live' ? h('small', {}, catParts(c.cat).label) : ''); opts.push({ el, c }); kids.push(el); }
+    }
+    drop.replaceChildren(...(kids.length ? kids : [h('p', { class: 'gn', role: 'status' }, 'Nada encontrado.')]));
+    drop.hidden = false; input.setAttribute('aria-expanded', 'true'); sel = -1;
+  };
+  input.addEventListener('input', () => { clearTimeout(t); t = setTimeout(run, 120); });
+  input.addEventListener('focus', () => { if (input.value.trim()) run(); });
+  input.addEventListener('blur', () => setTimeout(close, 120));
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { close(); input.blur(); }
+    else if (e.key === 'ArrowDown' && opts.length) { e.preventDefault(); mark((sel + 1) % opts.length); }
+    else if (e.key === 'ArrowUp' && opts.length) { e.preventDefault(); mark((sel - 1 + opts.length) % opts.length); }
+    else if (e.key === 'Enter' && opts.length && !drop.hidden) { e.preventDefault(); choose(opts[Math.max(sel, 0)].c); }
+  });
 })();

@@ -7,8 +7,8 @@ Player web para listas IPTV: TV ao vivo, filmes e séries. Site estático, sem b
 - Servidores `http://` (a maioria das listas IPTV) passam pelo proxy do próprio site (`functions/proxy.js`, rota `/proxy`), o que também evita bloqueio por CORS. Servidores `https://` vão direto. hls.js e mpegts.js ficam em `assets/vendor/`.
 - O app não fornece canais.
 
-## Busca geral
-- No Início, a caixa "Buscar canais, filmes e séries" (`globalSearch` em `assets/js/app.js`) mostra os resultados em seções separadas: Canais, Séries, Filmes (sem adultos, sem acento e sem diferença de maiúscula). Apagar o texto volta ao Início.
+## Pesquisa
+- Na barra do topo, entre Séries e Configurações, a caixa "Pesquisar" (bloco "pesquisa da barra do topo" em `assets/js/app.js`) mostra sugestões enquanto você digita: até 5 em Canais, Séries e Filmes (quem começa com o texto vem primeiro; sem acento, sem maiúscula, sem adultos). Setas e Enter funcionam; Esc fecha. No celular a caixa fica numa faixa no topo.
 
 ## Abertura (splash)
 - Repete o Lottie "ASC walk" (`assets/anim/loading.json`, já nas cores do site) com o lottie-web "light" hospedado em `assets/vendor/` (sem CDN), até o site carregar (mínimo ~2 s); depois some com um fade. Quem decide "pronto" é `siteReady` em `assets/js/splash.js`.
