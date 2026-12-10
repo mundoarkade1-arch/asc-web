@@ -9,6 +9,7 @@ import { findInList } from './vodfix.js';
 import { cfg, upsert, rename, remove, sessOf, activeRef } from './settings.js';
 import { buildConfig } from './config.js';
 import { createDeinterlacer } from './deint.js';
+import { streamId, around, guide, hhmm } from './epg.js';
 
 document.documentElement.classList.toggle('lite', cfg().lite);   // Configurações > Modo leve
 
@@ -19,7 +20,7 @@ const h = (t, a = {}, ...k) => {
   e.append(...k); return e;
 };
 const KIND = { live: 'TV ao vivo', movie: 'Filmes', series: 'Séries' };
-const ST = { items: { live: [], movie: [], series: [] }, tab: 'home', sess: null, api: null, fav: new Set(), cats: {} };
+const ST = { items: { live: [], movie: [], series: [] }, tab: 'home', sess: null, api: null, fav: new Set(), seen: new Set(), cats: {} };
 let catIdx = null, NOW = null;   // catIdx: itens de cada categoria (para Anterior/Próximo); NOW: o que está tocando
 const safe = (u, p = ['https:']) => { try { const x = new URL(u); return p.includes(x.protocol) && !x.username && !x.password ? x.href : ''; } catch { return ''; } };
 const HTTP = ['https:', 'http:'];
@@ -157,7 +158,7 @@ const ACT = {
   async clearCatalog() { for (const e of await getLists()) if (e.mode === 'x') await idbSet(ckey(e), null); cfgMsg = 'Catálogos salvos apagados. Eles voltam a ser baixados da próxima vez.'; go('config'); },
   async wipe() {
     for (const e of await getLists()) await dropList(e.id);
-    await idbSet('lists', []); await idbSet('session', null); await idbSet('fav', null);
+    await idbSet('lists', []); await idbSet('session', null); await idbSet('fav', null); await idbSet('seen', null);
     try { localStorage.removeItem('asc_fu'); localStorage.removeItem('asc_vd'); localStorage.removeItem('asc_cfg'); } catch { /* ok */ }
     location.reload();
   },
@@ -173,6 +174,7 @@ async function start(sess, cache = false) {
   ST.sess = sess;
   $('#auth').hidden = true; $('#app').hidden = false; skeleton();
   const f = await idbGet('fav'); ST.fav = new Set(Array.isArray(f) ? f : []);
+  const sn = await idbGet('seen'); ST.seen = new Set(Array.isArray(sn) ? sn : []);
   if (sess.mode !== 'x') {
     const items = sess.items ? sortKinds(sess.items) : loadM3U(sess.text || '');
     if (!total(items)) throw new Error('Nenhum canal encontrado nesta lista.');
@@ -452,7 +454,7 @@ async function play(title, url, kind, tries = 0, fromList = false) {
   dei.set(kind === 'live' && cfg().deint === 'on');   // 'Automático' liga quando o player detectar pente (onInterlaced)
   player.stop(video); player.release();   // solta o vídeo anterior ANTES de esperar o provedor liberar a tela (senão o site espera por uma tela que ele mesmo segura)
   probeAc?.abort(); const pac = probeAc = new AbortController();   // as consultas do canal anterior param junto
-  $('#plt').textContent = title; say('Carregando…'); if (!pl.open) { pl.showModal(); document.documentElement.classList.add('playing'); if (cfg().dbg && dbg.hidden) dbgToggle(); }
+  $('#plt').textContent = title; pl.dataset.k = kind; say('Carregando…'); if (!pl.open) { pl.showModal(); wake(); document.documentElement.classList.add('playing'); if (cfg().dbg && dbg.hidden) dbgToggle(); }
   /* Canal ao vivo na 1ª tentativa: sem checagem de tela antes (era uma ida e volta ao provedor a cada canal; se faltar tela, a repetição abaixo trata).
      Filme/série e novas tentativas: confere se há tela livre. */
   if (live && tries === 0) await sleep(ZAP_MS); else if (!(await waitSlot(id))) return;
@@ -479,7 +481,7 @@ async function play(title, url, kind, tries = 0, fromList = false) {
 }
 video.addEventListener('playing', () => say(''));
 video.addEventListener('waiting', () => say('Carregando…'));
-pl.addEventListener('close', () => { document.documentElement.classList.remove('playing'); dei.set(false); playId++; probeAc?.abort(); player.stop(video); player.release(); dbg.hidden = true; clearInterval(dbgT); });   // release: o proxy cancela o que sobrou e o provedor libera a tela
+pl.addEventListener('close', () => { shut(); clearInterval(gT); clearTimeout(idleT); pl.classList.remove('idle'); pausedAt = 0; SER = null; document.documentElement.classList.remove('playing'); dei.set(false); playId++; probeAc?.abort(); player.stop(video); player.release(); dbg.hidden = true; clearInterval(dbgT); });   // release: o proxy cancela o que sobrou e o provedor libera a tela
 $('#plx').onclick = () => pl.close();
 if (pl.requestFullscreen) $('#plf').onclick = () => { if (document.fullscreenElement) document.exitFullscreen(); else pl.requestFullscreen().catch(() => {}); }; else $('#plf').hidden = true;   // tela cheia da janela toda (a nativa do vídeo pegaria só o vídeo, sem o desentrelaçador)
 /* Detalhes da reprodução (toque no título do canal, ou tecla i): para medir se o canal está rodando liso. */
@@ -490,23 +492,123 @@ const dbgDraw = () => {
 };
 const dbgToggle = () => { dbg.hidden = !dbg.hidden; clearInterval(dbgT); if (!dbg.hidden) { dbgDraw(); dbgT = setInterval(() => { if (dbg.hidden || !pl.open) clearInterval(dbgT); else dbgDraw(); }, 1000); } };
 $('#plt').onclick = dbgToggle; $('#plt').title = 'Toque para ver os detalhes da reprodução (ou aperte i)';
-pl.addEventListener('keydown', (e) => { if ((e.key === 'i' || e.key === 'I') && !e.ctrlKey && !e.metaKey && !e.altKey) dbgToggle(); });
+pl.addEventListener('keydown', (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  const k = e.key, onUi = e.target.closest?.('button,input,summary');
+  if (k === 'i' || k === 'I') dbgToggle();
+  else if (k === ' ' && !onUi) { e.preventDefault(); toggle(); }
+  else if ((k === 'ArrowLeft' || k === 'ArrowRight') && NOW?.kind !== 'live' && !onUi) video.currentTime += k === 'ArrowLeft' ? -10 : 10;
+});
+/* Série: o que já foi visto fica só neste navegador (série + temporada + episódio; nunca o endereço, que leva usuário e senha). */
+let SER = null;   // série tocando: { c, list, cur }
+const sk = (c, e) => `${c.name}|${e.s}|${e.e}`;
+const markSeen = () => { const k = SER && sk(SER.c, SER.cur); if (k && !ST.seen.has(k)) { ST.seen.add(k); idbSet('seen', [...ST.seen]); } };
+/* Episódio: dourado = já assistido, laranja = o que está passando, sem cor = ainda não viu. */
+const epBtn = (c, list, e) => {
+  const cur = SER?.cur === e, seen = ST.seen.has(sk(c, e));
+  return h('button', { type: 'button', class: cur ? 'cur' : seen ? 'seen' : '', onclick: () => { $('#ep').close(); shut(); playEp(c, list, e); } },
+    `E${e.e} — ${e.title || 'Episódio'}`, cur ? h('small', {}, 'episódio atual') : seen ? h('small', {}, 'já assistido') : '');
+};
+const seasons = (list) => { const m = new Map(); for (const e of list) (m.get(e.s) || m.set(e.s, []).get(e.s)).push(e); return m; };
 function showEps(c, list) {
-  const box = $('#epl'), seasons = new Map();
-  for (const e of list) (seasons.get(e.s) || seasons.set(e.s, []).get(e.s)).push(e);
-  box.replaceChildren(...(list.length ? [...seasons].flatMap(([s, eps]) => [h('h3', {}, `Temporada ${s}`), h('div', { class: 'eps' }, ...eps.map((e) =>
-    h('button', { type: 'button', onclick: () => { $('#ep').close(); play(`${c.name} · T${s} E${e.e}`, e.url, 'series'); } }, `E${e.e} — ${e.title || 'Episódio'}`)))]) : [h('p', {}, 'Nenhum episódio disponível.')]));
+  $('#epl').replaceChildren(...(list.length ? [...seasons(list)].flatMap(([s, eps]) => [h('h3', {}, `Temporada ${s}`), h('div', { class: 'eps' }, ...eps.map((e) => epBtn(c, list, e)))]) : [h('p', {}, 'Nenhum episódio disponível.')]));
 }
-/* Anterior/Próximo: os itens da mesma categoria, na ordem da lista (só TV ao vivo e filmes; série abre a lista de episódios). */
+function playEp(c, list, e) { SER = { c, list, cur: e }; NOW = c; showGuide(c); navBtns(); play(`${c.name} · T${e.s} E${e.e}`, e.url, 'series'); }
+/* Anterior/Próximo: os itens da mesma categoria, na ordem da lista (TV ao vivo e filmes); em série, o episódio anterior/seguinte. */
 const peers = (c) => {
   if (!catIdx) { catIdx = {}; for (const k of ['live', 'movie']) { const m = new Map(); for (const x of ST.items[k]) (m.get(x.cat) || m.set(x.cat, []).get(x.cat)).push(x); catIdx[k] = m; } }
   return catIdx[c.kind]?.get(c.cat) || [];
 };
-const stepTo = (d) => { if (!NOW) return; const a = peers(NOW), i = a.indexOf(NOW); if (a.length > 1 && i > -1) open(a[(i + d + a.length) % a.length]); };
+const stepTo = (d) => {
+  if (SER) { const n = SER.list[SER.list.indexOf(SER.cur) + d]; return n && playEp(SER.c, SER.list, n); }
+  if (!NOW) return; const a = peers(NOW), i = a.indexOf(NOW); if (a.length > 1 && i > -1) open(a[(i + d + a.length) % a.length]);
+};
 $('#plp').onclick = () => stepTo(-1); $('#pln').onclick = () => stepTo(1);
+/* Anterior/Próximo e a aba do menu lateral só aparecem quando servem (canal ao vivo e série têm menu; filme não). */
+const navBtns = () => { const n = SER ? SER.list.length : NOW ? peers(NOW).length : 0; $('#plp').hidden = $('#pln').hidden = n < 2; $('#plm').hidden = !(NOW && (NOW.kind === 'live' || SER)); };
+
+/* TV ao vivo: o que passa agora e o que vem depois (só contas Xtream; lista M3U não traz guia). Atualiza a cada minuto. */
+let gT = 0;
+function showGuide(c) {
+  clearInterval(gT); $('#pls').textContent = ''; $('#plg').hidden = true;
+  const id = ST.api && streamId(c.url); if (!id) return;
+  const seg = (lab, x, t) => [h('b', {}, lab + ' '), x.t + ' ', h('i', {}, t)];
+  const draw = async () => {
+    const { now, next } = around(await guide(ST.api, id)); if (NOW !== c) return;
+    const parts = [now && seg('Agora', now, `${hhmm(now.a)}–${hhmm(now.b)}`), next && seg('Depois', next, `às ${hhmm(next.a)}`)].filter(Boolean);
+    $('#pls').textContent = now ? now.t : ''; $('#plg').replaceChildren(...parts.flatMap((x, i) => (i ? ['  ·  ', ...x] : x))); $('#plg').hidden = !parts.length;
+  };
+  draw(); gT = setInterval(draw, 60000);
+}
+
+/* Menu lateral de vidro: canal ao vivo = categorias → canais (com o programa de agora); série = temporadas → episódios. O vídeo segue passando por trás. */
+const pg = $('#pg'), edge = $('#plm'), fills = new WeakMap();
+let io = null;
+const drawerOpen = () => pl.hasAttribute('data-g');
+function shut() { pl.removeAttribute('data-g'); pg.inert = true; edge.setAttribute('aria-expanded', 'false'); }
+/* Pasta que abre e fecha; o conteúdo só é montado na 1ª vez que abre. */
+const fold = (head, body, open = false) => {
+  const d = h('details', { class: 'fold' }, h('summary', {}, ...head), h('div', {}));
+  const fill = () => { if (!d.lastChild.firstChild) d.lastChild.replaceChildren(...body()); };
+  d.addEventListener('toggle', () => { if (d.open) fill(); });
+  if (open) { d.open = true; fill(); }
+  return d;
+};
+const chRow = (c) => {
+  const sub = h('small', {}), b = h('button', { class: 'grow' + (c === NOW ? ' cur' : ''), type: 'button', onclick: () => { shut(); open(c); } }, art(c), h('span', {}, h('b', {}, c.name), sub)), id = ST.api && streamId(c.url);
+  if (id) { fills.set(b, () => guide(ST.api, id).then((l) => { sub.textContent = around(l).now?.t || ''; })); io.observe(b); }   // o programa só é pedido quando o canal aparece na tela
+  return b;
+};
+const chRows = (list) => {   // 150 por vez: uma categoria pode ter milhares
+  const out = list.slice(0, 150).map(chRow);
+  if (list.length > 150) { const m = h('button', { class: 'btn ghost more', type: 'button', onclick: () => m.replaceWith(...chRows(list.slice(150))) }, `Mostrar mais (${fmt(list.length - 150)})`); out.push(m); }
+  return out;
+};
+const liveFolds = () => (ST.cats.live || []).map((g) => fold([g.name, h('small', {}, fmt(g.count))],
+  () => (g.cats.length > 1 ? g.cats.map((x) => fold([x.label, h('small', {}, fmt(x.count))], () => chRows(peers({ kind: 'live', cat: x.cat })), x.cat === NOW.cat)) : chRows(peers({ kind: 'live', cat: g.cats[0].cat }))),
+  g.cats.some((x) => x.cat === NOW.cat)));
+const epFolds = () => [...seasons(SER.list)].map(([s, es]) => fold([`Temporada ${s}`, h('small', {}, `${es.length} ep.`)], () => [h('div', { class: 'eps' }, ...es.map((e) => epBtn(SER.c, SER.list, e)))], es.includes(SER.cur)));
+function openDrawer() {
+  io?.disconnect(); io = new IntersectionObserver((es) => es.forEach((x) => { if (x.isIntersecting) { io.unobserve(x.target); fills.get(x.target)?.(); } }), { root: pg });
+  pg.replaceChildren(h('h2', { class: 'pgh' }, SER ? SER.c.name : 'Categorias'), ...(SER ? epFolds() : liveFolds()));
+  pl.setAttribute('data-g', ''); pg.inert = false; edge.setAttribute('aria-expanded', 'true');
+  const cu = pg.querySelector('.cur'); if (cu) pg.scrollTop = cu.offsetTop - pg.clientHeight / 2;   // já abre mostrando o canal/episódio atual
+}
+edge.onclick = () => (drawerOpen() ? shut() : openDrawer());
+pl.addEventListener('cancel', (e) => { if (drawerOpen()) { e.preventDefault(); shut(); } });   // Esc fecha primeiro o menu, depois o player
+
+/* Controles: botões embaixo, somem sozinhos com o vídeo rodando. */
+const psk = $('#psk'), ptm = $('#ptm'), pvl = $('#pvl');
+let pausedAt = 0, scrub = false, idleT = 0, wasIdle = false;
+const clock = (n) => { n = Math.max(0, Math.floor(n)); const m = String(Math.floor(n / 60) % 60).padStart(2, '0'), s = String(n % 60).padStart(2, '0'); return n >= 3600 ? `${Math.floor(n / 3600)}:${m}:${s}` : `${+m}:${s}`; };
+const stopped = () => video.paused && !player.info(video)?.hold;   // o player segura a imagem de propósito para juntar estoque: isso não é pausa
+const toggle = () => {
+  if (!stopped()) { pausedAt = Date.now(); return video.pause(); }
+  if (NOW?.kind === 'live' && pausedAt && Date.now() - pausedAt > 3000) { pausedAt = 0; return open(NOW); }   // shortcut: ao vivo reabre o canal em vez de continuar de onde parou; para pausar com retomada exata seria preciso guardar o vídeo parado
+  video.play().catch(() => {});
+};
+const wake = () => { pl.classList.remove('idle'); clearTimeout(idleT); idleT = setTimeout(() => { if (!video.paused && !drawerOpen()) pl.classList.add('idle'); }, 3500); };
+for (const t of ['pointermove', 'pointerdown', 'keydown']) pl.addEventListener(t, wake);
+$('#ppp').onclick = toggle;
+['play', 'pause', 'playing', 'waiting', 'emptied'].forEach((t) => video.addEventListener(t, () => pl.toggleAttribute('data-p', stopped())));
+video.addEventListener('pointerdown', () => { wasIdle = pl.classList.contains('idle'); });   // toque para acordar os botões não pausa
+video.addEventListener('click', () => { if (!wasIdle) drawerOpen() ? shut() : toggle(); });
+video.addEventListener('timeupdate', () => {
+  const d = video.duration; if (pl.dataset.k === 'live') return;
+  if (!(d > 0) || !isFinite(d)) { ptm.textContent = ''; return; }
+  if (!scrub) psk.value = (video.currentTime / d) * 1000;
+  ptm.textContent = `${clock(video.currentTime)} / ${clock(d)}`;
+  if (SER && video.currentTime > d * 0.9) markSeen();   // viu quase tudo: conta como assistido
+});
+video.addEventListener('ended', markSeen);
+psk.addEventListener('input', () => { scrub = true; if (isFinite(video.duration)) video.currentTime = (psk.value / 1000) * video.duration; });
+psk.addEventListener('change', () => { scrub = false; });
+$('#pmu').onclick = () => { const mute = !(video.muted || video.volume === 0); video.muted = mute; if (!mute && video.volume === 0) video.volume = 0.5; };
+pvl.addEventListener('input', () => { video.volume = +pvl.value; video.muted = video.volume === 0; });
+video.addEventListener('volumechange', () => { pl.toggleAttribute('data-m', video.muted || video.volume === 0); pvl.value = video.muted ? 0 : video.volume; });
+
 async function open(c) {
-  curCat = c.cat || ''; NOW = c;
-  $('#plp').hidden = $('#pln').hidden = peers(c).length < 2;
+  curCat = c.cat || ''; NOW = c; SER = null; showGuide(c); navBtns();
   if (!c.sid && !c.eps) return play(c.name, c.url, c.kind);
   const d = $('#ep'), box = $('#epl'); $('#ept').textContent = c.name; d.showModal();
   if (c.eps) return showEps(c, c.eps);
@@ -525,7 +627,7 @@ let mode = 'x';
 const setMode = (m) => { mode = m; $('#t-x').setAttribute('aria-selected', m === 'x'); $('#t-m').setAttribute('aria-selected', m === 'm'); $('#p-x').hidden = m !== 'x'; $('#p-m').hidden = m !== 'm'; $('#err').textContent = ''; };
 $('#t-x').onclick = () => setMode('x'); $('#t-m').onclick = () => setMode('m');
 document.querySelectorAll('#nav [data-tab]').forEach((b) => b.addEventListener('click', () => { go(b.dataset.tab); $('#main').focus({ preventScroll: true }); }));
-addEventListener('scroll', () => $('#nav').classList.toggle('sc', scrollY > 30), { passive: true });
+addEventListener('scroll', () => $('#nav').classList.toggle('solid', scrollY > 30), { passive: true });
 $('#out').onclick = async () => { if (ST.sess?.id) return ACT.del(ST.sess.id); await idbSet('session', null); if (ST.sess?.mode === 'x') await idbSet(ckey(ST.sess), null); location.reload(); };   // Sair remove a lista em uso; se sobrar outra salva, abre ela
 $('#cx').onclick = () => { if (adding) { ST.sess = adding.s; ST.api = adding.a; } adding = null; $('#cx').hidden = true; $('#err').textContent = ''; $('#auth').hidden = true; $('#app').hidden = false; go('config'); };
 

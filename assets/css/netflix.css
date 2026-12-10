@@ -3,7 +3,7 @@
 body{background:radial-gradient(1200px 600px at 50% -10%,#1d1a16,var(--bg) 60%) fixed}
 /* topo */
 #nav{position:fixed;top:0;left:0;right:0;gap:28px;padding:6px var(--gut);border:0;background:linear-gradient(#0c0b0af0,#0c0b0a00);-webkit-backdrop-filter:none;backdrop-filter:none;transition:background .3s}
-#nav.sc{background:#0c0b0af2}
+#nav.solid{background:#0c0b0af2}
 .brand{font-size:1.7rem;color:var(--ac)}
 .tabs{gap:6px}.tabs button{margin:0;padding:0 12px;border-radius:0;background:none!important;font-weight:500;color:#d6cfc3}
 .tabs button:hover{color:#fff}.tabs [aria-current=true]{color:#fff;font-weight:700;box-shadow:inset 0 -3px var(--ac)}
