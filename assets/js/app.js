@@ -287,6 +287,27 @@ const jump = () => {
     h('div', { class: 'quick', role: 'group', 'aria-label': 'Assuntos da TV ao vivo' }, ...g.map((x) => h('button', { class: 'chip', type: 'button', onclick: () => go('live', 'sec:' + x.name) }, x.name, h('i', {}, fmt(x.count))))));
 };
 
+/* Busca geral do Início: acha canais, séries e filmes de uma vez, em seções separadas (nessa ordem). Sem adultos, como o resto do Início. */
+const fold = (x) => x.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+function globalSearch(rest) {
+  const out = h('div', { class: 'gres', hidden: '' }); let t;
+  const show = (on) => { out.hidden = !on; rest.forEach((e) => { e.hidden = on; }); };
+  const run = (raw) => {
+    const q = fold(raw.trim()); if (!q) return show(false);
+    const secs = [['live', 'Canais'], ['series', 'Séries'], ['movie', 'Filmes']].map(([k, title]) => {
+      const v = ST.items[k].filter((c) => (c._g ??= fold(c.name)).includes(q) && !isAdult(c.cat, c.name)); if (!v.length) return '';
+      let n = 30; const g = h('div', { class: 'grid ' + k }), more = h('button', { class: 'btn ghost more', type: 'button' }, 'Mostrar mais');
+      const draw = () => { g.replaceChildren(...v.slice(0, n).map(card)); more.hidden = v.length <= n; };
+      more.onclick = () => { n += 60; draw(); }; draw();
+      return h('section', { class: 'gsec' }, h('div', { class: 'rowh' }, h('h2', {}, title, h('small', { class: 'pfx' }, fmt(v.length)))), g, more);
+    }).filter(Boolean);
+    out.replaceChildren(...(secs.length ? secs : [h('p', { class: 'empty', role: 'status' }, `Nada encontrado para “${raw.trim()}”.`)]));
+    show(true);
+  };
+  const input = h('input', { type: 'search', placeholder: 'Buscar canais, filmes e séries', 'aria-label': 'Buscar em tudo', oninput: (e) => { clearTimeout(t); t = setTimeout(() => run(e.target.value), 200); } });
+  return [h('section', { class: 'gs' }, input), out];
+}
+
 function go(tab, start = '') {
   ST.tab = tab; clearInterval(heroTimer); onFav = null;
   document.querySelectorAll('#nav [data-tab]').forEach((b) => b.setAttribute('aria-current', b.dataset.tab === tab));
@@ -295,7 +316,8 @@ function go(tab, start = '') {
   if (tab === 'home') {
     const jg = secRow('Jogos do dia'), ab = secRow('Canais abertos'), es = secRow('Esportes'), rows = [hero(), favRow(), row('movie'), row('series'), jump(), jg, ab, es];
     if (ST.items.live.length && !jg && !ab && !es) rows.push(row('live'));   // lista sem essas seções: mostra a TV ao vivo inteira
-    return m.replaceChildren(...rows);
+    const rest = rows.filter((r) => r instanceof Element);
+    return m.replaceChildren(...globalSearch(rest), ...rest);
   }
   browse(tab, start, m);
 }

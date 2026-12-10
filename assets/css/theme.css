@@ -41,3 +41,10 @@ body{background:radial-gradient(1100px 560px at 50% -10%,#0f2a2d,var(--bg) 62%) 
 /* Abertura */
 #splash{background:radial-gradient(700px 420px at 50% 45%,#0f2a2d,var(--bg) 70%)}
 #splash .lot{width:min(92vw,560px);height:auto;aspect-ratio:584/412}
+
+/* Busca geral do Início */
+.gs input{width:100%;max-width:680px;min-height:50px;border-radius:999px;padding-left:22px;background:#e8f1f212;border:1px solid transparent}
+.gs input:focus{background:#e8f1f21c;border-color:var(--ac)}
+#main.home:has(.hero)>.gs{padding-top:84px}.gs+.gres+.hero .slide{padding-top:40px}
+.gres{display:grid;gap:34px;min-width:0}.gsec{display:grid;gap:12px}.gsec .more{justify-self:center}
+@media(max-width:720px){#main.home:has(.hero)>.gs{padding-top:20px}}
