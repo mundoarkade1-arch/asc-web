@@ -6,7 +6,10 @@ import { stat } from 'node:fs/promises';
 import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { extname, join, normalize, sep } from 'node:path';
-import { onRequest } from './functions/proxy.js';
+import { lookup } from 'node:dns/promises';
+import { isIP } from 'node:net';
+import { onRequest, blockedHost } from './functions/proxy.js';
+import { makeLimiter } from './functions/limit.js';
 
 const ROOT = fileURLToPath(new URL('.', import.meta.url));
 const INTERNAL = /^\/(server\.mjs|main\.js|package(-lock)?\.json|worker\.js|wrangler\.jsonc|README\.md|_headers|\.assetsignore|\.git|node_modules(\/|$)|functions(\/|$)|tests(\/|$))/;
@@ -15,6 +18,20 @@ const TYPES = {
   '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png',
   '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json',
 };
+/* Impede o proxy de ser usado para chegar a rede interna: um nome público que aponte para endereço privado é recusado (true = bloquear). */
+const dns = new Map();
+const guard = async (host) => {
+  const h = host.replace(/^\[|\]$/g, '');
+  if (isIP(h)) return false;   // IP escrito direto já foi conferido por blockedHost
+  const c = dns.get(h); if (c && Date.now() - c.t < 60000) return c.v;
+  let v = false; try { v = (await lookup(h, { all: true })).some((x) => blockedHost(x.address)); } catch { /* sem resposta do DNS: o pedido falha sozinho */ }
+  if (dns.size > 500) dns.clear(); dns.set(h, { t: Date.now(), v }); return v;
+};
+const ENV = { ...process.env, guard };
+/* Limite por IP (ASC_RATE=0 desliga). O IP vem dos cabeçalhos do balanceador. */
+const lim = process.env.ASC_RATE === '0' ? null : makeLimiter({ perMin: Number(process.env.ASC_RATE) || 4000 });
+if (lim) setInterval(() => lim.sweep(), 60000).unref();
+const ipOf = (req) => String(req.headers['cf-connecting-ip'] || req.headers['true-client-ip'] || String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.socket.remoteAddress || '');
 // Cabeçalhos de segurança de todas as respostas do site.
 const SEC = {
   'content-security-policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' https: data:; media-src 'self' blob: https: http:; connect-src 'self' https:; worker-src blob:; font-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'; frame-ancestors 'none'",
@@ -35,8 +52,13 @@ const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, 'http://' + (req.headers.host || 'localhost'));
     if (url.pathname === '/proxy') {
+      if (lim && !url.searchParams.has('release') && !url.searchParams.has('ping')) {
+        const ip = ipOf(req);
+        if (!lim.take(ip)) { res.writeHead(429, { 'content-type': 'text/plain; charset=utf-8', 'retry-after': '30', 'x-asc-error': '1' }); return res.end('Muitos pedidos. Aguarde um pouco.'); }
+        res.on('close', () => lim.done(ip));
+      }
       const request = new Request(url, { method: req.method, headers: req.headers, signal: ac.signal });
-      const r = await onRequest({ request, env: process.env });
+      const r = await onRequest({ request, env: ENV });
       res.writeHead(r.status, Object.fromEntries(r.headers));
       if (!r.body || req.method === 'HEAD') return res.end();
       return Readable.fromWeb(r.body).on('error', () => res.destroy()).pipe(res);

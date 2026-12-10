@@ -182,6 +182,7 @@ async function open(first, headers, o, env) {
   for (let hop = 0; hop <= MAX_HOPS; hop++) {
     if (!/^https?:$/.test(url.protocol) || url.username || url.password) return { err: 400, why: 'url' };
     if (blockedHost(url.hostname) && !env?.ASC_ALLOW_PRIVATE) return { err: 403, why: 'blocked' };
+    if (!env?.ASC_ALLOW_PRIVATE && await env?.guard?.(url.hostname)) return { err: 403, why: 'blocked' };   // nome que aponta para endereço interno
     let res;
     try {
       res = await attempt(url, headers, o);
@@ -230,7 +231,7 @@ async function open(first, headers, o, env) {
   return { err: 502, why: 'redirects', trace };
 }
 /* Diagnóstico para o site (sem usuário/senha: só o servidor, quantos redirecionamentos e se foi preciso trocar de identificação). */
-const diag = (r) => ({ 'x-asc-final': r.url.host, 'x-asc-hops': String(r.hops), ...(r.via ? { 'x-asc-ua': r.via } : {}), ...(r.trace?.length ? { 'x-asc-trace': r.trace.join('>').slice(0, 300) } : {}) });
+const diag = (r, env) => (!env?.ASC_DEBUG ? {} : { 'x-asc-final': r.url.host, 'x-asc-hops': String(r.hops), ...(r.via ? { 'x-asc-ua': r.via } : {}), ...(r.trace?.length ? { 'x-asc-trace': r.trace.join('>').slice(0, 300) } : {}) });   // só com ASC_DEBUG: por padrão o navegador não recebe o servidor do provedor
 const failReply = (r) => reply(r.err === 403 ? 'Endereço não permitido' : r.err === 400 ? 'Endereço inválido' : r.err === 504 ? 'O servidor do canal não respondeu a tempo' : r.err === 499 ? 'Cancelado' : 'Servidor de origem indisponível', r.err, { 'x-asc-why': r.why, ...(r.trace?.length ? { 'x-asc-trace': r.trace.join('>').slice(0, 300) } : {}) });
 /* Registro (Workers Logs): só falhas e a abertura de canal/filme, sem usuário, senha nem caminho. Serve para ver, depois, o que o provedor respondeu ao Cloudflare. */
 function note(request, o, q, r, t0) {
@@ -290,7 +291,7 @@ export async function onRequest({ request, env }) {
 
   const ct = (up.headers.get('content-type') || '').toLowerCase().split(';')[0].trim();
   const len = Number(up.headers.get('content-length') || 0);
-  const out = diag(opened);
+  const out = diag(opened, env);
   for (const k of ['content-range', 'accept-ranges']) { const v = up.headers.get(k); if (v) out[k] = v; }
 
   if ((/mpegurl/.test(ct) || ct === 'text/plain' || /\.m3u8$/i.test(finalUrl.pathname)) && up.status === 200 && len < 5e6) {
@@ -324,13 +325,13 @@ export async function onRequest({ request, env }) {
   if (request.method === 'GET' && up.status === 200 && media && !request.headers.get('range') && dest !== 'video' && dest !== 'audio' && len > 0 && len <= SEG_MAX && !up.headers.get('content-encoding')) {
     for (let a = 0; a < 3; a++) {
       const got = await readFull(up, len, 25000);
-      if (got) return new Response(got, { status: 200, headers: { ...SEC, ...diag(opened), 'content-type': type, 'content-length': String(len), 'cache-control': 'no-store' } });
+      if (got) return new Response(got, { status: 200, headers: { ...SEC, ...diag(opened, env), 'content-type': type, 'content-length': String(len), 'cache-control': 'no-store' } });
       if (g.signal?.aborted || a === 2) break;
       await sleep(200 * (a + 1));
       opened = await open(target, headers, o, env);
       if (opened.err) return failReply(opened);
       up = opened.res;
-      if (up.status !== 200) return new Response(request.method === 'HEAD' ? null : up.body, { status: up.status, headers: { ...SEC, ...diag(opened), 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } });
+      if (up.status !== 200) return new Response(request.method === 'HEAD' ? null : up.body, { status: up.status, headers: { ...SEC, ...diag(opened, env), 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } });
     }
     return reply('Trecho incompleto', 502, { 'x-asc-why': 'body' });
   }

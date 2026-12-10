@@ -33,11 +33,13 @@ export function setCfg(patch) {
 const nm = (s) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, 40);
 export const hostOf = (base) => { try { return new URL(base).host; } catch { return String(base || ''); } };
 export const newId = () => { try { return crypto.randomUUID().replace(/-/g, '').slice(0, 12); } catch { return Math.random().toString(36).slice(2, 14).padEnd(12, '0'); } };
+/** Nome mostrado. Listas salvas antes desta versão guardavam o endereço do servidor como nome: mostra o usuário no lugar. */
+export const shownName = (l) => (l.mode === 'x' && l.name === hostOf(l.base) ? String(l.u) : l.name);
 const same = (a, b) => a.mode === 'x' && b.mode === 'x' && a.base === b.base && a.u === b.u;
 
 /** Entrada da biblioteca a partir de uma sessão. M3U guarda só a contagem; os itens ficam à parte (`lst:<id>`). */
 export function entryOf(sess, id, name) {
-  if (sess.mode === 'x') return { id, mode: 'x', name: nm(name) || hostOf(sess.base), base: sess.base, u: sess.u, p: sess.p };
+  if (sess.mode === 'x') return { id, mode: 'x', name: nm(name) || String(sess.u), base: sess.base, u: sess.u, p: sess.p };
   return { id, mode: 'm', name: nm(name) || 'Lista M3U', n: sess.items?.length || 0 };
 }
 /** Põe a lista na biblioteca: a mesma conta (servidor + usuário) é atualizada no lugar; lista nova vai para o fim (a ordem não muda sozinha). */

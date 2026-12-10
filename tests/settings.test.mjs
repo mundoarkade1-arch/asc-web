@@ -1,7 +1,7 @@
 // Rodar: node --test tests/settings.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { sanitize, cfg, setCfg, DEFAULTS, upsert, rename, remove, sessOf, activeRef, hostOf, entryOf } from '../assets/js/settings.js';
+import { sanitize, cfg, setCfg, DEFAULTS, upsert, rename, remove, sessOf, activeRef, hostOf, entryOf, shownName } from '../assets/js/settings.js';
 import { holdTarget, holdStep } from '../assets/js/player.js';
 import { combScore, COMB_ON } from '../assets/js/deint.js';
 
@@ -24,13 +24,13 @@ test('cfg/setCfg: grava, mescla e sobrevive a armazenamento quebrado', () => {
   delete globalThis.localStorage;
 });
 test('listas: mesma conta atualiza no lugar; nova vai para o fim; id estável', () => {
-  let r = upsert([], X1); assert.equal(r.entry.name, 'a.test:8080'); const id1 = r.entry.id;
-  r = upsert(r.lists, X2, { name: '  Bludx  ' }); assert.deepEqual(r.lists.map((l) => l.name), ['a.test:8080', 'Bludx']);
-  const r2 = upsert(r.lists, { ...X1, p: 'nova' }); assert.equal(r2.lists.length, 2); assert.equal(r2.lists[0].id, id1); assert.equal(r2.lists[0].p, 'nova'); assert.equal(r2.lists[0].name, 'a.test:8080');
+  let r = upsert([], X1); assert.equal(r.entry.name, 'u1'); const id1 = r.entry.id;
+  r = upsert(r.lists, X2, { name: '  Bludx  ' }); assert.deepEqual(r.lists.map((l) => l.name), ['u1', 'Bludx']);
+  const r2 = upsert(r.lists, { ...X1, p: 'nova' }); assert.equal(r2.lists.length, 2); assert.equal(r2.lists[0].id, id1); assert.equal(r2.lists[0].p, 'nova'); assert.equal(r2.lists[0].name, 'u1');
 });
 test('listas: renomear (vazio ignora, limita 40), remover, sessão e referência', () => {
   const { lists } = upsert([], X1), id = lists[0].id;
-  assert.equal(rename(lists, id, '   ')[0].name, 'a.test:8080');
+  assert.equal(rename(lists, id, '   ')[0].name, 'u1');
   assert.equal(rename(lists, id, 'x'.repeat(80))[0].name.length, 40);
   assert.deepEqual(remove(lists, id), []);
   assert.deepEqual(sessOf(lists[0]), { id, ...X1 });
@@ -56,4 +56,9 @@ test('detector de pente: entrelaçado passa do limite; liso, linha fina parada e
   const T = new Uint8Array(96 * 400).fill(100); for (let j = 200; j < 240; j += 4) T.fill(250, j * 96 + 10, j * 96 + 80);   // bloco de legenda: traços finos em 10 de 400 linhas
   assert.ok(combScore(T, 96, 400) < COMB_ON);
   assert.ok(combScore(mk((i, j) => ((i + (j % 2 ? 6 : 0)) % 24 < 12 ? 220 : 40)), w, h) >= COMB_ON);   // borda vertical em movimento: cada campo deslocado
+});
+test('nome mostrado: padrão é o usuário; lista antiga com o servidor como nome mostra o usuário', () => {
+  assert.equal(shownName({ mode: 'x', name: 'a.test:8080', base: 'http://a.test:8080', u: 'u1' }), 'u1');
+  assert.equal(shownName({ mode: 'x', name: 'Casa', base: 'http://a.test:8080', u: 'u1' }), 'Casa');
+  assert.equal(entryOf(X1, 'i', 'Sala').name, 'Sala'); assert.equal(entryOf(X1, 'i', '').name, 'u1');
 });

@@ -137,7 +137,7 @@ const ACT = {
   /* Diagnóstico de conexão: testa conta, um canal (.m3u8 e .ts) e um filme pelo proxy e mostra o que o provedor respondeu (sem usuário nem senha). */
   async diag(say) {
     const L = [], line = (t) => { L.push(t); say(L.join('\n')); };
-    const show = (r) => `HTTP ${r.st} · ${r.ms} ms · servidor ${r.host || '—'}${r.trace ? ` · rastro ${r.trace}` : ''}${r.via ? ` · identificação ${r.via}` : ''}${r.ours ? ' · (resposta do próprio proxy)' : ''}`;
+    const show = (r) => `HTTP ${r.st} · ${r.ms} ms${r.ours ? ' · (resposta do próprio proxy)' : ''}`;
     const run = async (label, url) => {
       if (!url) return line(`${label}: não há item na lista para testar.`);
       try { line(`${label}: ${show(await probe(url, null))}`); } catch (e) { line(`${label}: ${e?.name === 'AbortError' ? 'sem resposta em 12 s' : 'falhou (rede ou CORS)'}`); }
@@ -363,7 +363,7 @@ async function diagnose(url, title, err, outer, kind) {
   lastTrace = '';
   const d0 = await diagnose0(url, title, err, outer);
   if (d0 === LEARNED) return { m: d0, now: true, nf: false, vnf: false, denied: false, retry: 0 };
-  const d = lastTrace ? `${d0} [rastro: ${lastTrace}]` : d0;
+  const d = d0;
   const denied = /HTTP (401|403|461)\b/.test(d), slot = d.startsWith('Limite de telas');
   /* recusa (403) com a conta em dia costuma ser o provedor ainda segurando a tela do canal anterior: vale uma nova tentativa */
   const nf = kind === 'live' && /\(HTTP 404\)/.test(d);   // canal ao vivo 404: costuma ser canal ainda ligando no provedor; vale mais uma tentativa
@@ -376,7 +376,7 @@ async function diagnose0(url, title, err, outer) {
   try {
     let r = await probe(url, outer);
     if (r.st >= 400 && alt !== url) { const r2 = await probe(alt, outer).catch(() => null); if (r2 && r2.st < 400) r = r2; }   // canal ao vivo: o .ts pode estar liberado quando o .m3u8 não
-    const { st, ours, ct, sandbox, txt, host, hops } = r;
+    const { st, ours, ct, sandbox, txt } = r;
     lastTrace = r.trace || '';
     const vod = /\/(movie|series)\//i.test(url);
     if (viaP && !ours && !sandbox) return 'Este endereço é http:// e o site não tem o proxy. Sem ele o navegador bloqueia o canal. Hospedagens só de arquivos, como o GitHub Pages, não têm proxy.';
@@ -384,11 +384,11 @@ async function diagnose0(url, title, err, outer) {
     if (ours && st === 502) return 'O proxy do site não conseguiu falar com o servidor do canal. Ele pode estar offline ou bloquear o endereço do servidor do site (comum em provedores IPTV).';
     if (st === 401 || st === 403) {
       return (await accountWhy())
-        || (vod ? `O servidor de filmes e séries${host ? ' (' + host + ')' : ''} recusou o acesso do site (HTTP ${st}). A conta está em dia e os canais abrem, então esse servidor só aceita o seu aparelho. Para filmes e séries, use o app ASC no TX9 ou no celular.`
-          : viaP ? `O provedor recusou o acesso (HTTP ${st}) quando o site pediu pelo proxy${host ? ' (servidor ' + host + ')' : ''}. A conta parece em dia e sem excesso de telas, então o provedor deve bloquear o endereço do servidor do site. Se ele tiver endereço https://, entre com esse endereço. Ou use o app ASC no TX9 ou no celular.`
+        || (vod ? `O servidor de filmes e séries recusou o acesso do site (HTTP ${st}). A conta está em dia e os canais abrem, então esse servidor só aceita o seu aparelho. Para filmes e séries, use o app ASC no TX9 ou no celular.`
+          : viaP ? `O provedor recusou o acesso (HTTP ${st}) quando o site pediu pelo proxy. A conta parece em dia e sem excesso de telas, então o provedor deve bloquear o endereço do servidor do site. Se ele tiver endereço https://, entre com esse endereço. Ou use o app ASC no TX9 ou no celular.`
           : `O provedor recusou o acesso (HTTP ${st}). A conta parece em dia. Pergunte ao provedor se este canal e este formato estão liberados.`);
     }
-    if (st === 404 && vod) return `O servidor de filmes e séries${host ? ' (' + host + ')' : ''} não achou este arquivo no endereço montado pela API (HTTP 404).`;
+    if (st === 404 && vod) return `O servidor de filmes e séries não achou este arquivo no endereço montado pela API (HTTP 404).`;
     if (st === 404) return 'O provedor respondeu que não encontrou este canal (HTTP 404). A lista pode estar desatualizada.';
     if (st >= 400) return `O provedor respondeu HTTP ${st}${txt ? ' — ' + txt : ''}.`;
     if (codec) return CODEC;
@@ -538,8 +538,8 @@ $('#form').addEventListener('submit', async (e) => {
       if (!(noScheme && sess.mode === 'x' && /^Não foi possível conectar/.test(e?.message || ''))) throw e;
       sess = { ...sess, base: sess.base.replace(/^http:/i, 'https:') }; await start(sess, keep);   // painel que só atende em https
     }
-    fails = 0; $('#pwd').value = ''; $('#mf').value = '';
-    if (keep) { try { await remember(sess); } catch { notice ||= 'Não consegui salvar a lista neste aparelho.'; } }
+    fails = 0; $('#pwd').value = ''; $('#mf').value = ''; $('#nm').value = '';
+    if (keep) { try { await remember(sess, $('#nm').value); } catch { notice ||= 'Não consegui salvar a lista neste aparelho.'; } }
     adding = null; $('#cx').hidden = true;
     if (notice) $('#main').prepend(h('p', { class: 'empty', role: 'status' }, notice));
   } catch (x) {

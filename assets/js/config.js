@@ -1,6 +1,6 @@
 // Tela de Configurações: listas salvas, reprodução, desempenho, diagnóstico, dados e versão.
 // Só monta a tela; quem grava e troca de lista é o app.js (recebe as ações em `act`).
-import { BUF, FMT, DEINT, cfg, setCfg, hostOf } from './settings.js';
+import { BUF, FMT, DEINT, cfg, setCfg, shownName } from './settings.js';
 import { VERSION, BUILT, LIBS } from './version.js';
 
 const h = (t, a = {}, ...k) => {
@@ -51,16 +51,16 @@ export function buildConfig({ lists, activeId, msg, act }) {
   const draw = () => {
     box.replaceChildren(...(lists.length ? lists.map((l) => {
       const on = l.id === activeId;
-      const meta = l.mode === 'x' ? `${hostOf(l.base)} · usuário ${l.u}` : `Lista M3U · ${(l.n || 0).toLocaleString('pt-BR')} itens`;
+      const meta = l.mode === 'x' ? 'Conta IPTV' : `Lista M3U · ${(l.n || 0).toLocaleString('pt-BR')} itens`;
       if (editing === l.id) {
-        const inp = h('input', { type: 'text', value: l.name, maxlength: '40', 'aria-label': 'Novo nome da lista' });
+        const inp = h('input', { type: 'text', value: shownName(l), maxlength: '40', 'aria-label': 'Novo nome da lista' });
         const save = () => { editing = null; act.rename(l.id, inp.value); };
         inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') save(); if (e.key === 'Escape') { editing = null; draw(); } });
         setTimeout(() => inp.focus(), 0);
         return h('div', { class: 'cfg-list' }, h('div', { class: 'cfg-row' }, inp), h('div', { class: 'cfg-acts' }, btn('Salvar', save, 'btn'), btn('Cancelar', () => { editing = null; draw(); })));
       }
       return h('div', { class: 'cfg-list', 'data-on': on ? '1' : null },
-        h('div', { class: 'cfg-row' }, h('strong', {}, l.name), on ? h('span', { class: 'cfg-badge' }, 'Em uso') : null), h('small', { class: 'cfg-meta' }, meta),
+        h('div', { class: 'cfg-row' }, h('strong', {}, shownName(l)), on ? h('span', { class: 'cfg-badge' }, 'Em uso') : null), h('small', { class: 'cfg-meta' }, meta),
         h('div', { class: 'cfg-acts' },
           on ? null : btn('Usar esta lista', () => act.use(l.id), 'btn'),
           btn('Renomear', () => { editing = l.id; draw(); }),

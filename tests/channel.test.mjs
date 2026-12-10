@@ -6,7 +6,7 @@ import http from 'node:http';
 import { onRequest, gate } from '../functions/proxy.js';
 
 let srv, base, hits = {};
-const env = { ASC_ALLOW_PRIVATE: '1', ASC_HEADER_MS: '150', ASC_START_RETRY_MS: '20' };
+const env = { ASC_ALLOW_PRIVATE: '1', ASC_DEBUG: '1', ASC_HEADER_MS: '150', ASC_START_RETRY_MS: '20' };
 const SEG = Buffer.from('0123456789');
 before(async () => {
   srv = http.createServer((q, r) => {

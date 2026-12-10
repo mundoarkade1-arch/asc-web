@@ -6,7 +6,7 @@ import http from 'node:http';
 import { onRequest } from '../functions/proxy.js';
 
 let srv, base;
-const env = { ASC_ALLOW_PRIVATE: '1' };
+const env = { ASC_ALLOW_PRIVATE: '1', ASC_DEBUG: '1' };
 before(async () => {
   srv = http.createServer((q, r) => {
     const u = new URL(q.url, 'http://x');
