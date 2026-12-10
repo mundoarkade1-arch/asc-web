@@ -1,27 +1,18 @@
-/* Abertura: toca o Lottie assets/anim/loading.json (lottie-web "light", hospedado em assets/vendor) e, quando termina,
-   remove o overlay e libera o login. Toque ou tecla pula. Se algo falhar, mostra só a logo por um instante e segue. */
-const BRAND = [0.788, 0.647, 0.416];          // #c9a56a (champanhe), cor da marca (--ac)
-const SPEED = 1.8, SAFETY = 9000, EXIT = 480;  // 240 quadros a 30 fps / 1,8 ≈ 4,4 s
+/* Abertura: repete o Lottie assets/anim/loading.json (lottie-web "light", hospedado em assets/vendor) enquanto o site carrega e,
+   quando está pronto, remove o overlay. Toque ou tecla pula. Se algo falhar, mostra só a logo por um instante e segue. */
+const MIN = 1800, SAFETY = 20000, EXIT = 480;   // a animação gira (1 s por volta) até o site estar pronto, mas nunca some antes de ~2 voltas
 
-/* Troca as cores do arquivo (rosa/azul do arquivo original) pela cor da marca, sem mexer no movimento. */
-function recolor(node) {
-  if (Array.isArray(node)) return node.forEach(recolor);
-  if (!node || typeof node !== 'object') return;
-  if (node.ty === 'st' && node.c && !node.c.a) node.c.k = [...BRAND, 1];
-  if (node.ty === 'gf' && node.g?.k) {
-    const paint = (a) => { if (Array.isArray(a) && a.length >= 12) [0.78, 1, 0.55].forEach((m, i) => { const q = i * 4; a[q + 1] = BRAND[0] * m; a[q + 2] = BRAND[1] * m; a[q + 3] = BRAND[2] * m; }); };
-    if (node.g.k.a) node.g.k.k.forEach((kf) => { paint(kf.s); paint(kf.e); }); else paint(node.g.k.k);
-  }
-  Object.values(node).forEach(recolor);
-}
+// Pronto = a tela de login apareceu, ou a lista já saiu do carregamento (os esqueletos .skwrap sumiram).
+const siteReady = () => document.readyState === 'complete' && (!document.getElementById('auth').hidden ||
+  (!document.getElementById('app').hidden && document.getElementById('main').children.length > 0 && !document.querySelector('#main .skwrap')));
 
 const loadScript = (src) => new Promise((ok, no) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = no; document.head.append(s); });
 
 export function runSplash(root, { reduced = false, onExit = () => {} } = {}) {
   return new Promise((resolve) => {
-    let done = false, anim = null;
+    let done = false, anim = null; const t0 = performance.now(), poll = setInterval(() => { if (performance.now() - t0 >= MIN && siteReady()) finish(); }, 150);
     const finish = () => {
-      if (done) return; done = true; clearTimeout(safety);
+      if (done) return; done = true; clearTimeout(safety); clearInterval(poll);
       removeEventListener('keydown', finish); root.removeEventListener('pointerdown', finish);
       try { anim?.destroy(); } catch { /* ok */ }
       onExit(); root.classList.add('exit');
@@ -37,11 +28,8 @@ export function runSplash(root, { reduced = false, onExit = () => {} } = {}) {
           fetch(new URL('../anim/loading.json', import.meta.url), { credentials: 'omit' }).then((r) => r.json()),
           loadScript(new URL('../vendor/lottie_light.min.js', import.meta.url).href),
         ]);
-        recolor(data);
-        anim = window.lottie.loadAnimation({ container: root.querySelector('.lot'), renderer: 'svg', loop: false, autoplay: true, animationData: data, rendererSettings: { preserveAspectRatio: 'xMidYMid meet' } });
-        anim.setSpeed(SPEED);
+        anim = window.lottie.loadAnimation({ container: root.querySelector('.lot'), renderer: 'svg', loop: true, autoplay: true, animationData: data, rendererSettings: { preserveAspectRatio: 'xMidYMid meet' } });
         root.classList.add('on');
-        anim.addEventListener('complete', () => setTimeout(finish, 250));
       } catch (e) { console.warn('Abertura animada falhou:', e); still(); }
     })();
   });

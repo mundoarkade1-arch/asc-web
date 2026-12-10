@@ -8,7 +8,7 @@ Player web para listas IPTV: TV ao vivo, filmes e séries. Site estático, sem b
 - O app não fornece canais.
 
 ## Abertura (splash)
-- Toca o Lottie original (`assets/anim/loading.json`) com o lottie-web 5.12.2 "light" hospedado em `assets/vendor/` (sem CDN). As cores do arquivo são trocadas pela cor da marca em `assets/js/splash.js` (`recolor`); o movimento é o do arquivo.
+- Repete o Lottie "ASC walk" (`assets/anim/loading.json`, já nas cores do site) com o lottie-web "light" hospedado em `assets/vendor/` (sem CDN), até o site carregar (mínimo ~2 s); depois some com um fade. Quem decide "pronto" é `siteReady` em `assets/js/splash.js`.
 - Velocidade 1,8x (≈ 4,4 s). Quando termina, o overlay some e aparece o login (ou o app, se houver sessão salva). Toque ou tecla pula.
 - Toca toda vez que a página abre. Com `prefers-reduced-motion`, ou se o Lottie falhar, mostra só a logo por ~1 s e segue. Tempo limite de segurança: 9 s.
 - Não bloqueia o app: a sessão salva e a lista carregam em paralelo, por trás do overlay.
@@ -16,7 +16,7 @@ Player web para listas IPTV: TV ao vivo, filmes e séries. Site estático, sem b
 ## Catálogo
 - Filmes, séries e TV ao vivo são separados pela lista Xtream ou, no M3U, por endereço (`/movie/`, `/series/`), arquivo de vídeo e nome do grupo. Episódios "Nome S01E02" viram uma série só, com temporadas.
 - Cada aba tem filtro por categoria (grupo da lista) e busca. O carrossel do início mostra só filmes e séries com capa.
-- Visual: Big Shoulders (títulos, hospedada em `assets/fonts/`) + fonte do sistema; fundo grafite quente, destaque champanhe (a cor da logo).
+- Visual: Bricolage Grotesque (títulos) + Instrument Sans (texto), ambas OFL, em `assets/fonts/`; tema Cinema Vinho em `assets/css/theme.css`.
 
 ## Segurança e privacidade
 - **Cabeçalhos** (`_headers`, Cloudflare): CSP restritiva, sem iframe (clickjacking), `nosniff`, sem referrer, HSTS. A mesma CSP vai em `<meta>` como reserva (sem `frame-ancestors`).
@@ -70,9 +70,9 @@ Limite: o "um canal por vez" fica na memória do Worker, por sessão. Se o Cloud
 
 ## Visual e cor
 
-Uma cor só em todo o app: **champanhe `#c9a56a`** (a mesma do ASC DESK) sobre grafite quente (`#12110f` fundo, `#1a1816` cartões, `#24211e` elevado, texto `#efe9de`). Ela marca só a ação principal, a seleção e o filtro ativo; o resto é neutro. Todos os contrastes passam de 4,5:1.
+Uma cor só em todo o app: **vermelho `#e8465a`** sobre vinho escuro (60% `#110a0d` fundo, 30% `#241218` apoio, `#1b0f14` cartões, texto `#f6eaec`). Ela marca só a ação principal, a seleção e o filtro ativo; o resto é neutro. Todos os contrastes passam de 4,5:1.
 - Cor em um lugar só: `--ac` (e `--on`, o texto sobre ela) no topo de `assets/css/styles.css`. Trocando ali, muda o app inteiro.
-- Ícone: `assets/favicon.svg` (aba do navegador), o símbolo `#lg` no `index.html` (logo no login e na barra), `assets/apple-touch-icon.png` (tela inicial do iPhone) e `theme-color`. A animação de abertura é recolorida por `BRAND` em `assets/js/splash.js`; o movimento não muda.
+- Ícone: `assets/favicon.svg` (aba do navegador), o símbolo `#lg` no `index.html` (logo no login e na barra), `assets/apple-touch-icon.png` (tela inicial do iPhone) e `theme-color`. A animação de abertura já vem recolorida no próprio `assets/anim/loading.json`.
 - Sem degradês coloridos, brilhos ou lavagens de cor no fundo; semânticos (erro) suavizados dentro da paleta.
 
 ## Filmes e séries recusados (403)
