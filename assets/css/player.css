@@ -8,16 +8,16 @@
 .pttl{flex:0 1 auto;min-width:0;display:flex;align-items:center;gap:8px;padding:0;border:0;background:none;color:inherit;text-align:left;cursor:default}.pttl[data-menu]{cursor:pointer}
 .tt{min-width:0;display:grid}
 .pttl strong{font:800 1.5rem/1.1 var(--fd);letter-spacing:.02em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#pls{color:#d9c6ca;font-size:.9rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#pls:empty{display:none}
+#pls{color:#c3d2d5;font-size:.9rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#pls:empty{display:none}
 .pttl .ic{flex:none;width:26px;height:26px;padding:3px;border-radius:50%;background:#ffffff26;transition:transform .2s}.pttl:not([data-menu]) .ic{display:none}#pl[data-g] .pttl .ic{transform:rotate(180deg)}
 .pb{display:inline-grid;place-items:center;flex:none;width:44px;height:44px;padding:0;border:0;border-radius:50%;background:none;color:#fff;cursor:pointer;transition:background .2s}
 .pb:hover{background:#ffffff26}.pb.big{width:52px;height:52px;background:#ffffff1f}
 .pbot{position:absolute;left:0;right:0;bottom:0;z-index:2;display:grid;gap:4px;padding:48px 16px calc(10px + env(safe-area-inset-bottom,0px));background:linear-gradient(#0000,#000d)}
-.pinfo{margin:0;color:#f6eaec;font-size:.95rem;line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.pinfo b{color:var(--ac);font-weight:600}.pinfo i{font-style:normal;color:#d9c6ca}
+.pinfo{margin:0;color:#e8f1f2;font-size:.95rem;line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.pinfo b{color:var(--ac);font-weight:600}.pinfo i{font-style:normal;color:#c3d2d5}
 .prow{display:flex;align-items:center;gap:6px;min-width:0}.sp{flex:1}
 .lv{display:inline-flex;align-items:center;gap:8px;margin-left:8px;font-weight:700;font-size:.85rem;letter-spacing:.1em}.lv i{width:9px;height:9px;border-radius:50%;background:#ff4d4d}
 #pl input[type=range]{width:auto;min-height:0;padding:0;border:0;background:none;accent-color:var(--ac)}
-#psk{flex:1;min-width:80px;margin:0 8px}#ptm{font-size:.85rem;color:#d9c6ca;white-space:nowrap;font-variant-numeric:tabular-nums;margin-right:6px}.pvl{width:90px}
+#psk{flex:1;min-width:80px;margin:0 8px}#ptm{font-size:.85rem;color:#c3d2d5;white-space:nowrap;font-variant-numeric:tabular-nums;margin-right:6px}.pvl{width:90px}
 @media(max-width:600px),(pointer:coarse){.pvl{display:none}}
 @media(max-width:600px){.ptop{padding-bottom:30px}.pttl strong{font-size:1.2rem}.prow{gap:2px}.pb{width:40px;height:40px}.lv{margin-left:4px}}
 /* o nome do canal (ou da série) em cima é o botão; a grade de vidro que abre embaixo dele, uma coluna ao lado da outra */
@@ -27,19 +27,19 @@
 .pc{position:relative;flex:none;width:min(300px,78vw);max-height:min(520px,calc(100dvh - 210px));overflow:auto;overscroll-behavior:contain;display:grid;gap:4px;align-content:start;padding:8px;border-radius:18px;
   background:linear-gradient(150deg,#ffffff2b,#0000004d 55%,#ffffff1a);-webkit-backdrop-filter:blur(24px) saturate(1.7);backdrop-filter:blur(24px) saturate(1.7);
   border:1px solid #ffffff38;box-shadow:inset 1px 1px 0 #ffffff4d,0 20px 60px #0007}
-html.lite .pc{background:#110a0df2}
+html.lite .pc{background:#050608f2}
 .pc.eps{margin:0}
 .pr{display:flex;align-items:center;gap:10px;min-height:46px;padding:0 12px;border:1px solid transparent;border-radius:12px;background:none;color:inherit;text-align:left;font-weight:600;cursor:pointer}
-.pr span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.pr small{color:#d9c6ca;font-weight:400}.pr i{font-style:normal;opacity:.7}
+.pr span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.pr small{color:#c3d2d5;font-weight:400}.pr i{font-style:normal;opacity:.7}
 .pr:hover{background:#ffffff1f}.pr.on{background:#ffffff2e;border-color:#ffffff40}
 .grow{display:flex;align-items:center;gap:10px;width:100%;min-height:52px;padding:6px 8px;border:1px solid transparent;border-radius:12px;background:none;text-align:left;cursor:pointer}
-.grow:hover{background:#ffffff1f}.grow.cur{border-color:var(--ac);background:#e8465a26}
+.grow:hover{background:#ffffff1f}.grow.cur{border-color:var(--ac);background:#00e5c726}
 .grow .art{width:56px;height:36px;aspect-ratio:auto;flex:none;border-radius:8px;font-size:.9rem}.grow .art img{object-fit:contain;padding:2px}
 .grow>span{min-width:0;display:grid}.grow b{font-weight:600;font-size:.92rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.grow small{color:#d9c6ca;font-size:.78rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.grow small:empty{display:none}
+.grow small{color:#c3d2d5;font-size:.78rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.grow small:empty{display:none}
 .more{width:100%}
 /* episódios: já assistido = dourado (cor do app), episódio atual = laranja, o resto sem cor */
 .eps button{display:flex;align-items:center;justify-content:space-between;gap:10px}
 .eps button small{flex:none;font-size:.68rem;letter-spacing:.04em;text-transform:uppercase}
-.eps button.seen{border-color:var(--ac);background:#e8465a24}.eps button.seen small{color:var(--ac)}
+.eps button.seen{border-color:var(--ac);background:#00e5c724}.eps button.seen small{color:var(--ac)}
 .eps button.cur{border-color:#f4b860;background:#f4b86026}.eps button.cur small{color:#f4b860}

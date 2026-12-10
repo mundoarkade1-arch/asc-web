@@ -1,5 +1,5 @@
 /* Painel de detalhes da reprodução (toque no título do canal, ou tecla i). */
-.dbg{position:absolute;left:16px;top:84px;margin:0;padding:10px 12px;border-radius:10px;background:#000c;color:#f6eaec;font:12px/1.6 ui-monospace,Consolas,monospace;pointer-events:none;z-index:3;white-space:pre}.dbg[hidden]{display:none}#plt{cursor:pointer}
+.dbg{position:absolute;left:16px;top:84px;margin:0;padding:10px 12px;border-radius:10px;background:#000c;color:#e8f1f2;font:12px/1.6 ui-monospace,Consolas,monospace;pointer-events:none;z-index:3;white-space:pre}.dbg[hidden]{display:none}#plt{cursor:pointer}
 
 /* Fluidez: nada de desfoque (backdrop-filter) por cima do vídeo e nada pintando por trás do player aberto. O desfoque refeito a cada quadro tira o vídeo da aceleração de hardware e derruba quadros. */
 html.playing #app,html.playing #auth{visibility:hidden}
