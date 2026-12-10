@@ -16,6 +16,9 @@ before(async () => {
     else if (u.pathname === '/go') { r.statusCode = 302; r.setHeader('location', '/api'); r.end(); }
     else if (u.pathname === '/v.mp4') { const rg = q.headers.range; r.setHeader('content-type', 'video/mp4'); r.setHeader('accept-ranges', 'bytes'); if (rg) { r.statusCode = 206; r.setHeader('content-range', 'bytes 0-3/10'); r.end('abcd'); } else r.end('0123456789'); }
     else if (u.pathname === '/seg1.ts') { r.setHeader('content-type', 'binary/octet-stream'); r.end('TSDATA'); }
+    else if (u.pathname === '/capa1.jpg') { r.setHeader('content-type', 'image/jpg'); r.end('JPG'); }
+    else if (u.pathname === '/capa2.png') { r.setHeader('content-type', 'application/octet-stream'); r.end('PNG'); }
+    else if (u.pathname === '/capa3.webp') { r.setHeader('content-type', 'text/plain'); r.end('WEBP'); }
     else if (u.pathname === '/film.mkv') { r.setHeader('content-type', 'text/html'); r.end('MKVDATA'); }
     else if (u.pathname === '/evil.html') { r.setHeader('content-type', 'text/html'); r.end('<script>alert(1)</script>'); }
     else if (u.pathname === '/ua') { if (/VLC/.test(q.headers['user-agent'] || '')) r.end('ok'); else { r.statusCode = 403; r.end('no'); } }
@@ -108,4 +111,14 @@ test('parseHead lê status e cabeçalhos da resposta crua e guarda o começo do 
   assert.equal(h.headers.has('connection'), false);
   assert.equal(new TextDecoder().decode(h.rest), 'abcd');
   assert.equal(parseHead(enc.encode('lixo\r\n\r\n')).bad, true);
+});
+
+test('capas: tipo errado (image/jpg) ou genérico (octet-stream, text/plain) saem como imagem quando o navegador pede imagem; sem isso, nada muda', async () => {
+  const img = { 'sec-fetch-site': 'same-origin', 'sec-fetch-dest': 'image' };
+  assert.equal((await call(base + '/capa1.jpg', { headers: img })).headers.get('content-type'), 'image/jpeg');
+  assert.equal((await call(base + '/capa2.png', { headers: img })).headers.get('content-type'), 'image/png');
+  const w = await call(base + '/capa3.webp', { headers: img });
+  assert.equal(w.headers.get('content-type'), 'image/webp');
+  assert.equal(await w.text(), 'WEBP');   // não foi lida como texto
+  assert.match((await call(base + '/capa2.png')).headers.get('content-type'), /octet-stream/);   // fora de <img>, igual a antes
 });

@@ -28,6 +28,9 @@ const SEC = {
 export const PROXY_VERSION = '2';
 const reply = (body, status, extra = {}) => new Response(body, { status, headers: { ...SEC, 'cache-control': 'no-store', 'content-type': 'text/plain; charset=utf-8', ...(status >= 400 ? { 'x-asc-error': '1' } : {}), ...extra } });
 const MEDIA_EXT = /\.(ts|m4s|mp4|m4v|mkv|avi|mov|webm|aac|mp3|m4a|flv|mpe?g|3gp|wmv|ogg|opus)$/i;
+/* Capas: provedores mandam o tipo da imagem errado (jpg, pjpeg, x-png, ico) ou genérico (octet-stream, text/plain). Aceita todos os formatos que o navegador desenha. */
+const IMG_EXT = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', jpe: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif', bmp: 'image/bmp', ico: 'image/x-icon' };
+const IMG_CT = { 'image/jpg': 'image/jpeg', 'image/pjpeg': 'image/jpeg', 'image/x-png': 'image/png', 'image/x-ms-bmp': 'image/bmp', 'image/vnd.microsoft.icon': 'image/x-icon' };
 const MEDIA_CT = /^(video|audio)\/|^(application|binary)\/octet-stream$|^application\/(mp4|mpegurl|x-mpegurl|x-matroska)$/;
 const VLC_UA = 'VLC/3.0.21 LibVLC/3.0.21';
 const RETRY_UA = new Set([401, 403, 461]);
@@ -290,11 +293,13 @@ export async function onRequest({ request, env }) {
   let up = opened.res, finalUrl = opened.url;
 
   const ct = (up.headers.get('content-type') || '').toLowerCase().split(';')[0].trim();
+  const imgExt = IMG_EXT[/\.([a-z0-9]{2,4})$/i.exec(finalUrl.pathname)?.[1]?.toLowerCase()];
+  const imgCt = IMG_CT[ct] || (/^image\/(png|jpeg|gif|webp|avif|bmp|x-icon)$/.test(ct) ? ct : dest === 'image' && imgExt && (!ct || /^(application|binary)\/octet-stream$|^text\/plain$/.test(ct)) ? imgExt : '');
   const len = Number(up.headers.get('content-length') || 0);
   const out = diag(opened, env);
   for (const k of ['content-range', 'accept-ranges']) { const v = up.headers.get(k); if (v) out[k] = v; }
 
-  if ((/mpegurl/.test(ct) || ct === 'text/plain' || /\.m3u8$/i.test(finalUrl.pathname)) && up.status === 200 && len < 5e6) {
+  if (!imgCt && (/mpegurl/.test(ct) || ct === 'text/plain' || /\.m3u8$/i.test(finalUrl.pathname)) && up.status === 200 && len < 5e6) {
     /* Playlist pequena (HLS): lê com limite de 5 MB. Se passar disso (lista IPTV enorme, ou tamanho desconhecido),
        segue em streaming sem juntar tudo na memória do Worker. */
     const rd = up.body.getReader(), parts = [];
@@ -317,9 +322,9 @@ export async function onRequest({ request, env }) {
     const raw = MEDIA_CT.test(ct) || MEDIA_EXT.test(finalUrl.pathname) || dest === 'video';
     return new Response(request.method === 'HEAD' ? null : body, { status: 200, headers: { ...SEC, ...out, 'content-type': raw ? 'application/octet-stream' : 'text/plain; charset=utf-8', 'cache-control': 'no-store' } });
   }
-  const media = MEDIA_CT.test(ct) || MEDIA_EXT.test(finalUrl.pathname) || dest === 'video' || dest === 'audio';   // servidores IPTV mandam tipos errados
-  const img = /^image\/(png|jpe?g|gif|webp|avif|bmp|x-icon)$/.test(ct);
-  const type = media ? (/^(video|audio)\//.test(ct) ? ct : 'application/octet-stream') : img ? ct : 'text/plain; charset=utf-8';
+  const media = !imgCt && (MEDIA_CT.test(ct) || MEDIA_EXT.test(finalUrl.pathname) || dest === 'video' || dest === 'audio');   // servidores IPTV mandam tipos errados
+  const img = !!imgCt;
+  const type = media ? (/^(video|audio)\//.test(ct) ? ct : 'application/octet-stream') : img ? imgCt : 'text/plain; charset=utf-8';
 
   /* Trecho de vídeo (HLS) com tamanho conhecido: baixa inteiro aqui; se a conexão cair no meio, abre de novo (até 3 vezes). */
   if (request.method === 'GET' && up.status === 200 && media && !request.headers.get('range') && dest !== 'video' && dest !== 'audio' && len > 0 && len <= SEG_MAX && !up.headers.get('content-encoding')) {

@@ -25,7 +25,9 @@ let catIdx = null, NOW = null;   // catIdx: itens de cada categoria (para Anteri
 const safe = (u, p = ['https:']) => { try { const x = new URL(u); return p.includes(x.protocol) && !x.username && !x.password ? x.href : ''; } catch { return ''; } };
 const HTTP = ['https:', 'http:'];
 const isImg = (u) => !!safe(u, HTTP);
-const imgSrc = (u) => viaProxy(safe(u, HTTP), { img: true });   // imagem não precisa de CORS: https fica direto
+const imgSrc = (u) => viaProxy(safe(u, HTTP), { img: true });
+/* Capa que não abre direto (o site da imagem recusa o navegador, tipo errado): tenta uma vez pelo proxy; se falhar de novo, esconde. */
+const imgTry = (i, u, hide) => { let again = true; i.onerror = () => { if (again && !i.src.includes('/proxy?u=')) { again = false; i.src = '/proxy?u=' + encodeURIComponent(safe(u, HTTP)); } else hide(); }; i.src = imgSrc(u); };   // imagem não precisa de CORS: https fica direto
 const nm = (s) => String(s ?? '').slice(0, 200);
 const sig = (ms) => (typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(ms) : undefined);   // aparelhos antigos não têm
 const FO = (ms = 120000) => ({ referrerPolicy: 'no-referrer', credentials: 'omit', signal: sig(ms) });   // Xtream com lista grande demora
@@ -195,7 +197,7 @@ async function start(sess, cache = false) {
 /* ---------- interface ---------- */
 const art = (c) => {
   const d = h('div', { class: 'art' }, h('span', {}, c.name.slice(0, 2).toUpperCase()));
-  if (isImg(c.logo)) { const i = new Image(); i.alt = ''; i.loading = 'lazy'; i.referrerPolicy = 'no-referrer'; i.onerror = () => i.remove(); i.src = imgSrc(c.logo); d.append(i); }
+  if (isImg(c.logo)) { const i = new Image(); i.alt = ''; i.loading = 'lazy'; i.referrerPolicy = 'no-referrer'; imgTry(i, c.logo, () => i.remove()); d.append(i); }
   return d;
 };
 /* Favoritos: guardados só neste navegador, por tipo + nome + categoria (nunca a URL, que leva usuário e senha). */
@@ -236,7 +238,7 @@ const firstEp = (list) => { const a = [...list].sort((x, y) => x.s - y.s || x.e 
 async function showInfo(c) {
   const d = $('#sn'), name = nm(c.name), g = ST.prog?.[fk(c)], series = c.kind === 'series', img = $('#sni'), btn = $('#sng');
   $('#snt').textContent = name; $('#snm').textContent = c.cat ? catParts(c.cat).label : ''; $('#snp').textContent = 'Carregando sinopse…';
-  img.hidden = !isImg(c.logo); img.onerror = () => { img.hidden = true; }; if (isImg(c.logo)) img.src = imgSrc(c.logo);
+  img.hidden = !isImg(c.logo); if (isImg(c.logo)) imgTry(img, c.logo, () => { img.hidden = true; });
   btn.disabled = false;
   btn.textContent = series ? (g ? `Continuar · T${g.s} E${g.e}${g.t ? ' · ' + clock(g.t) : ''}` : 'Começar') : g ? `Continuar · ${clock(g.t)}` : 'Assistir';
   $('#sne').hidden = !series; $('#sne').onclick = () => { d.close(); open(c); };
@@ -265,7 +267,7 @@ function hero() {
   if (!f.length) return '';
   const rail = h('div', { class: 'slides', tabindex: '0', 'aria-label': 'Lançamentos de filmes e séries' }, ...f.map((c) => {
     const bg = h('div', { class: 'bg' }); bg.style.backgroundImage = `url(${JSON.stringify(imgSrc(c.logo))})`;
-    const p = new Image(); p.className = 'pst'; p.alt = ''; p.referrerPolicy = 'no-referrer'; p.src = imgSrc(c.logo);
+    const p = new Image(); p.className = 'pst'; p.alt = ''; p.referrerPolicy = 'no-referrer'; imgTry(p, c.logo, () => p.remove());
     return h('article', { class: 'slide', onclick: () => showInfo(c) }, bg, h('div', { class: 'sc' }, h('span', { class: 'kind' }, 'Lançamento · ' + (c.kind === 'series' ? 'Série' : 'Filme')), h('h2', {}, c.name), c.cat ? h('p', { class: 'cat' }, catParts(c.cat).label) : '',
       h('div', { class: 'acts' },
         h('button', { class: 'btn', type: 'button', onclick: (e) => { e.stopPropagation(); showInfo(c); } }, c.kind === 'series' ? 'Ver episódios' : 'Assistir'),
