@@ -81,3 +81,7 @@ html.scrolling #main{pointer-events:none}
 .totop.on{opacity:1;pointer-events:auto;transform:none}.totop:hover{border-color:var(--ac);color:var(--ac)}
 @media(max-width:720px){.totop{bottom:calc(72px + env(safe-area-inset-bottom,0px))}}
 @media(prefers-reduced-motion:reduce){.rail{scroll-behavior:auto}.totop{transition:none}}
+
+/* Categorias: sem caixa com rolagem própria (ela prendia a roda do mouse). As categorias aparecem inteiras e a página rola normalmente por cima delas. */
+.subs,.sugg{max-height:none;overflow:visible;overscroll-behavior:auto}
+.dock.wide{position:static}

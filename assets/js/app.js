@@ -371,6 +371,7 @@ function browse(tab, start, m) {
         ...(sec.cats.length > LIM ? [h('button', { class: 'chip sub tog', type: 'button', 'data-k': 'c:tog', 'aria-expanded': String(wide), onclick: () => { wide = !wide; keep(dock); } }, wide ? 'Ver menos' : `Mais ${sec.cats.length - list.length} categorias`)] : []));
       subs.hidden = false;
     } else subs.hidden = true;
+    dockBox.classList.toggle('wide', wide && !subs.hidden);   // lista toda aberta: a barra deixa de ficar grudada no topo
   }
   function suggest() {   // busca: além dos itens, oferece as categorias com esse nome
     const hit = q ? groups.flatMap((g) => g.cats.filter((x) => `${x.label} ${x.cat}`.toLowerCase().includes(q)).map((x) => ({ ...x, sec: g.name }))).slice(0, 8) : [];
