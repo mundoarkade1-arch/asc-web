@@ -16,6 +16,11 @@ Player web para listas IPTV: TV ao vivo, filmes e séries. Site estático, sem b
 - Toca toda vez que a página abre. Com `prefers-reduced-motion`, ou se o Lottie falhar, mostra só a logo por ~1 s e segue. Tempo limite de segurança: 9 s.
 - Não bloqueia o app: a sessão salva e a lista carregam em paralelo, por trás do overlay.
 
+## Rolagem
+- `assets/js/scroll.js`: roda do mouse com rolagem suave (só mouse de roda com "degraus"; touchpad e celular ficam nativos), setas nas pontas das fileiras e arraste com o mouse, botão "voltar ao topo" e hover desligado enquanto a página rola. Tudo isso desliga no Modo leve e com "reduzir movimento" no sistema.
+- O fundo em degradê agora é uma camada fixa (`body::before` em `theme.css`); antes era `background: fixed`, que repintava a tela inteira a cada rolagem.
+- "Mostrar mais" só acrescenta os itens novos, sem refazer a lista.
+
 ## Catálogo
 - Filmes, séries e TV ao vivo são separados pela lista Xtream ou, no M3U, por endereço (`/movie/`, `/series/`), arquivo de vídeo e nome do grupo. Episódios "Nome S01E02" viram uma série só, com temporadas.
 - Cada aba tem filtro por categoria (grupo da lista) e busca. O carrossel do início mostra só filmes e séries com capa.

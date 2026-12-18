@@ -10,6 +10,7 @@ import { cfg, upsert, rename, remove, sessOf, activeRef } from './settings.js';
 import { buildConfig } from './config.js';
 import { createDeinterlacer } from './deint.js';
 import { streamId, around, guide, hhmm } from './epg.js';
+import { behavior } from './scroll.js';
 
 document.documentElement.classList.toggle('lite', cfg().lite);   // Configurações > Modo leve
 
@@ -326,7 +327,7 @@ const jump = () => {
 function go(tab, start = '') {
   ST.tab = tab; clearInterval(heroTimer); onFav = null;
   document.querySelectorAll('#nav [data-tab]').forEach((b) => b.setAttribute('aria-current', b.dataset.tab === tab));
-  const m = $('#main'); m.className = tab; scrollTo(0, 0);
+  const m = $('#main'); m.className = tab; scrollTo({ top: 0, behavior: 'instant' });
   if (tab === 'config') { config(m); return; }
   if (tab === 'home') {
     const jg = secRow('Jogos do dia'), ab = secRow('Canais abertos'), es = secRow('Esportes'), rows = [hero(), favRow(), row('movie'), row('series'), jump(), jg, ab, es];
@@ -352,7 +353,7 @@ function browse(tab, start, m) {
   };
   const secs = h('div', { class: 'quick', role: 'group', 'aria-label': 'Assuntos' }), subs = h('div', { class: 'subs', role: 'group', hidden: '' }), sugg = h('div', { class: 'subs', role: 'group', 'aria-label': 'Categorias encontradas', hidden: '' });
   const dockBox = h('div', { class: 'dock' }, secs, subs, sugg), view = h('div', { class: 'view' });
-  const info = h('p', { class: 'muted', role: 'status' }), more = h('button', { class: 'btn ghost', type: 'button', hidden: '', onclick: () => { n += 60; rails += 6; fill(); } }, 'Mostrar mais');
+  const info = h('p', { class: 'muted', role: 'status' }), more = h('button', { class: 'btn ghost', type: 'button', hidden: '', onclick: () => { n += 60; rails += 6; fill(true); } }, 'Mostrar mais');
   /* refaz a barra de categorias sem perder o foco do teclado */
   const keep = (fn) => { const k = document.activeElement?.dataset?.k, was = k && dockBox.contains(document.activeElement); fn(); if (was) [...dockBox.querySelectorAll('button')].find((b) => b.dataset.k === k)?.focus({ preventScroll: true }); };
   const pick = (val) => { cat = val; n = 60; rails = 6; q = ''; s.value = ''; keep(dock); fill(); };
@@ -377,18 +378,21 @@ function browse(tab, start, m) {
     sugg.hidden = !hit.length;
   }
   const rail = (x) => h('section', {}, h('div', { class: 'rowh' }, h('h2', {}, x.label, x.prefix ? h('small', { class: 'pfx' }, x.prefix) : ''),
-    h('button', { class: 'link', type: 'button', onclick: () => { pick(x.cat); dockBox.scrollIntoView({ block: 'start' }); } }, `Ver tudo · ${fmt(x.count)}`)), h('div', { class: 'rail ' + tab }, ...(byCat().get(x.cat) || []).slice(0, 24).map(card)));
-  function fill() {
+    h('button', { class: 'link', type: 'button', onclick: () => { pick(x.cat); dockBox.scrollIntoView({ block: 'start', behavior: behavior() }); } }, `Ver tudo · ${fmt(x.count)}`)), h('div', { class: 'rail ' + tab }, ...(byCat().get(x.cat) || []).slice(0, 24).map(card)));
+  function fill(grow = false) {   // grow: veio do "Mostrar mais", então só acrescenta o que falta
     suggest();
     const sec = secOf();
     if (!q && sec && cat === 'sec:' + sec.name && sec.cats.length > 1) {   // assunto com várias categorias: uma fileira por categoria
-      view.replaceChildren(...sec.cats.slice(0, rails).map(rail));
+      const part = sec.cats.slice(grow ? rails - 6 : 0, rails).map(rail);
+      grow ? view.append(...part) : view.replaceChildren(...part);
       more.textContent = 'Mostrar mais categorias'; more.hidden = sec.cats.length <= rails;
       info.textContent = `${fmt(sec.cats.length)} categorias, ${fmt(sec.count)} itens em ${sec.name}`;
       return;
     }
     const v = q ? all.filter((c) => (c._n ??= c.name.toLowerCase()).includes(q)) : cat === '__fav' ? all.filter(isFav) : cat.startsWith('sec:') ? all.filter((c) => setOf(cat.slice(4)).has(c.cat)) : cat ? byCat().get(cat) || [] : all;
-    view.replaceChildren(v.length ? h('div', { class: 'grid ' + tab }, ...v.slice(0, n).map(card)) : h('p', { class: 'empty' }, cat === '__fav' && !q ? 'Você ainda não marcou favoritos. Toque na estrela de um item.' : all.length ? 'Nada encontrado. Troque a categoria ou a busca.' : `Sua lista não tem itens em ${KIND[tab]}.`));
+    const grid = grow && view.firstElementChild?.classList.contains('grid') ? view.firstElementChild : null;
+    if (grid) grid.append(...v.slice(n - 60, n).map(card));
+    else view.replaceChildren(v.length ? h('div', { class: 'grid ' + tab }, ...v.slice(0, n).map(card)) : h('p', { class: 'empty' }, cat === '__fav' && !q ? 'Você ainda não marcou favoritos. Toque na estrela de um item.' : all.length ? 'Nada encontrado. Troque a categoria ou a busca.' : `Sua lista não tem itens em ${KIND[tab]}.`));
     more.textContent = 'Mostrar mais'; more.hidden = v.length <= n;
     info.textContent = v.length ? `${fmt(Math.min(n, v.length))} de ${fmt(v.length)}${q ? ` para “${q}” (em todas as categorias)` : ` em ${nameOf()}`}` : '';
   }
