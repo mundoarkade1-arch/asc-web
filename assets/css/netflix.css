@@ -30,7 +30,7 @@ body{background:radial-gradient(1200px 600px at 50% -10%,#0f2a2d,var(--bg) 60%) 
 .rowh{margin-bottom:6px}.rowh h2{font-size:1.7rem}.rowh h2::before{display:none}
 .rowh .link{opacity:0;transition:opacity .2s;font-size:.9rem}.rowh:hover .link,.rowh .link:focus-visible{opacity:1}
 .rail{gap:10px;margin:0 calc(-1*var(--gut));padding:14px var(--gut) 18px;scroll-padding:0 var(--gut);scrollbar-width:none}.rail::-webkit-scrollbar{display:none}
-.cw,.skel{width:clamp(130px,13vw,190px)}.cw.live,.skel.live{width:clamp(180px,17vw,250px)}
+.cw,.skel{width:clamp(130px,13vw,190px)}.cw.live,.skel.live{width:clamp(230px,20vw,290px)}
 .cw{transition:transform .25s cubic-bezier(.2,.7,.2,1)}
 .cw:hover,.cw:focus-within{transform:scale(1.07);z-index:4}
 .art{border:0;border-radius:8px;background:linear-gradient(160deg,var(--pn2),var(--pn))}
@@ -39,7 +39,7 @@ body{background:radial-gradient(1200px 600px at 50% -10%,#0f2a2d,var(--bg) 60%) 
 .cw:hover .art,.cw:focus-within .art{box-shadow:0 0 0 2px var(--ac),0 18px 40px #000b}
 .fav{opacity:0;transition:opacity .2s,transform .2s}.cw:hover .fav,.fav:focus-visible,.fav[aria-pressed=true]{opacity:1}
 @media(hover:none){.fav{opacity:1}.rowh .link{opacity:1}}
-.grid{grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:24px 12px}.grid.live{grid-template-columns:repeat(auto-fill,minmax(190px,1fr))}
+.grid{grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:24px 12px}.grid.live{grid-template-columns:repeat(auto-fill,minmax(250px,1fr))}
 /* abas Filmes / Séries / TV ao vivo */
 #main>h1{font-size:clamp(2.4rem,5vw,3.6rem);margin-bottom:-14px}
 .results{gap:18px}
@@ -75,7 +75,7 @@ body{background:radial-gradient(1200px 600px at 50% -10%,#0f2a2d,var(--bg) 60%) 
 .slide::after{background:linear-gradient(0deg,var(--bg) 6%,#050608cc 38%,#05060800 75%)}
 .pst{display:none}.sc{max-width:100%}.sc h2{font-size:clamp(2.6rem,13vw,4rem)}
 .hc{right:var(--gut);bottom:122px}
-.cw,.skel{width:118px}.cw.live,.skel.live{width:160px}.rowh h2{font-size:1.35rem}
+.cw,.skel{width:118px}.cw.live,.skel.live{width:210px}.rowh h2{font-size:1.35rem}
 .dock{top:0}.toolbar input{flex:1 1 100%}.grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:16px 8px}.grid.live{grid-template-columns:repeat(2,minmax(0,1fr))}
 .cfg-sec{padding:16px}}
 

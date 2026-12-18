@@ -209,8 +209,26 @@ const card = (c) => {
     const k = fk(c); ST.fav.has(k) ? ST.fav.delete(k) : ST.fav.add(k); idbSet('fav', [...ST.fav]);
     star.setAttribute('aria-pressed', String(isFav(c))); star.textContent = isFav(c) ? '★' : '☆'; if (onFav) onFav();
   } }, isFav(c) ? '★' : '☆');
-  return h('div', { class: 'cw ' + c.kind }, h('button', { class: 'cardb ' + c.kind, type: 'button', onclick: () => openAny(c) }, art(c), h('b', {}, c.name), c.cat && c.kind !== 'live' ? h('small', {}, catParts(c.cat).label) : ''), star);
+  return h('div', { class: 'cw ' + c.kind }, h('button', { class: 'cardb ' + c.kind, type: 'button', onclick: () => openAny(c) }, art(c), h('b', {}, c.name), c.cat && c.kind !== 'live' ? h('small', {}, catParts(c.cat).label) : '', c.kind === 'live' ? epgBox(c) : ''), star);
 };
+/* Programação dentro do card do canal ao vivo (só contas Xtream; lista M3U não traz guia): o que passa agora, com barra de progresso, e o que vem depois.
+   O guia só é pedido quando o card aparece na tela e é atualizado a cada minuto. */
+const cio = new IntersectionObserver((es) => es.forEach((x) => { if (x.isIntersecting) { cio.unobserve(x.target); x.target._fill?.(); } }), { rootMargin: '250px' });
+function epgBox(c) {
+  const id = ST.api && streamId(c.url); if (!id) return '';
+  const nowT = h('span', { class: 'et' }), nowH = h('span', { class: 'eh' }), nxtT = h('span', { class: 'et' }), nxtH = h('span', { class: 'eh' }), bar = h('i', {});
+  const rowNow = h('span', { class: 'er now' }, h('em', {}, 'Agora'), nowT, nowH), rowNxt = h('span', { class: 'er' }, h('em', {}, 'Depois'), nxtT, nxtH);
+  const box = h('span', { class: 'epg', 'data-id': id }, rowNow, h('span', { class: 'ebar' }, bar), rowNxt);
+  box._fill = () => guide(ST.api, id).then((l) => {
+    const { now, next } = around(l), at = Date.now();
+    nowT.textContent = now ? now.t : (l.length ? 'Sem programa agora' : 'Programação indisponível'); nowH.textContent = now ? `${hhmm(now.a)}–${hhmm(now.b)}` : '';
+    bar.style.width = now ? Math.min(100, Math.max(0, ((at - now.a) / (now.b - now.a)) * 100)) + '%' : '0%';
+    nxtT.textContent = next ? next.t : '—'; nxtH.textContent = next ? hhmm(next.a) : '';
+    box.toggleAttribute('data-has', !!(now || next));
+  });
+  cio.observe(box); return box;
+}
+setInterval(() => document.querySelectorAll('.epg').forEach((b) => { const r = b.getBoundingClientRect(); if (b.isConnected && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth) b._fill?.(); }), 60000);
 const withImg = (a) => a.filter((c) => isImg(c.logo));
 const spread = (a, n) => (a.length <= n ? a : Array.from({ length: n }, (_, i) => a[Math.floor((i * a.length) / n)]));
 const row = (k) => {
